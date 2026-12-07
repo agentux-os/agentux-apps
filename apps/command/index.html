@@ -32,6 +32,7 @@
       <nav class="console-nav" aria-label="Command workspaces">
         <button type="button" class="nav-tab" data-view="fleet" aria-current="page">Fleet</button>
         <button type="button" class="nav-tab" data-view="missions" aria-current="false">Missions</button>
+        <button type="button" class="nav-tab" data-view="schedules" aria-current="false">Schedules</button>
       </nav>
       <div id="fleet-view">
       <section class="metrics" aria-label="Fleet overview">
@@ -105,12 +106,55 @@
         <div class="mission-layout">
           <section class="panel run-list-panel" aria-labelledby="runs-heading"><div class="panel-heading"><div><p class="eyebrow">RUNS</p><h2 id="runs-heading">Organization runs</h2></div><span id="run-count" class="subtle"></span></div><div id="mission-runs" class="mission-runs" aria-live="polite"></div><p id="runs-empty" class="empty" hidden>No runs found for this organization.</p><p id="runs-more" class="subtle" hidden></p><button id="run-load-more" type="button" hidden>Show more runs</button></section>
           <div class="mission-detail">
-            <section class="panel" id="run-summary" aria-labelledby="run-title"><p class="eyebrow">SELECT A RUN</p><h2 id="run-title">Run details</h2><p id="run-description" class="subtle">Choose a run to inspect its steps, approvals, artifacts and activity.</p><div id="run-steps" class="run-steps"></div><button id="run-cancel" type="button" class="danger-button" hidden>Cancel run</button></section>
+            <section class="panel" id="run-summary" aria-labelledby="run-title"><p class="eyebrow">SELECT A RUN</p><h2 id="run-title" tabindex="-1">Run details</h2><p id="run-description" class="subtle">Choose a run to inspect its steps, approvals, artifacts and activity.</p><div id="run-steps" class="run-steps"></div><button id="run-cancel" type="button" class="danger-button" hidden>Cancel run</button></section>
             <section class="panel" aria-labelledby="agent-activity-heading"><div class="panel-heading"><div><p class="eyebrow">AGENT ACTIVITY</p><h2 id="agent-activity-heading">Tasks and delegation</h2></div><span id="agent-activity-meta" class="subtle"></span></div><p id="agent-activity-notice" class="inline-warning" role="status" hidden></p><div id="agent-activity" class="agent-activity"></div><p id="agent-activity-empty" class="empty" role="status">Select a run to load its agent activity.</p><p class="subtle activity-order-note">In the order Command recorded it, and each node's own event order. Events from different nodes have no common order.</p></section>
             <section class="panel" aria-labelledby="activity-heading"><div class="panel-heading"><div><p class="eyebrow">DURABLE ACTIVITY</p><h2 id="activity-heading">Run timeline</h2></div><span id="activity-count" class="subtle"></span></div><p id="activity-notice" class="inline-warning" role="status" hidden></p><ol id="mission-activity" class="mission-activity"></ol><p id="activity-empty" class="empty">Select a run to load its activity.</p></section>
             <div class="context-grid"><section class="panel" aria-labelledby="approval-heading"><p class="eyebrow">DECISIONS</p><h2 id="approval-heading">Approvals</h2><div id="mission-approvals"></div></section><section class="panel" aria-labelledby="artifact-heading"><p class="eyebrow">RESULTS</p><h2 id="artifact-heading">Artifacts</h2><div id="mission-artifacts"></div></section><section class="panel" aria-labelledby="node-heading"><p class="eyebrow">NODE CONTEXT</p><h2 id="node-heading">Assigned node</h2><div id="mission-node"><p class="subtle">Node information appears with a selected run.</p></div></section></div>
           </div>
         </div>
+      </section>
+      <section id="schedule-view" hidden aria-labelledby="schedule-heading">
+        <section class="panel mission-head">
+          <div class="panel-heading"><div><p class="eyebrow">SCHEDULED MISSIONS</p><h2 id="schedule-heading">Schedules</h2></div><div class="heading-actions"><button id="schedule-new" type="button">New schedule</button><button id="schedule-refresh" type="button">Refresh schedules</button></div></div>
+          <p class="subtle">Runs Command starts on a timetable. Each firing starts an ordinary run, which still goes through node policy and human approval gates.</p>
+          <div class="mission-filters"><label for="schedule-org">Organization</label><select id="schedule-org"></select></div>
+          <p id="schedule-state" class="mission-state" role="status" aria-live="polite">Loading schedules…</p>
+        </section>
+        <div class="mission-layout">
+          <section class="panel run-list-panel" aria-labelledby="schedules-list-heading"><div class="panel-heading"><div><p class="eyebrow">SCHEDULES</p><h2 id="schedules-list-heading">Organization schedules</h2></div><span id="schedule-count" class="subtle"></span></div><div id="schedule-list" class="mission-runs"></div><p id="schedules-empty" class="empty" hidden>No schedules yet.</p></section>
+          <div class="mission-detail">
+            <section class="panel" id="schedule-detail" aria-labelledby="schedule-detail-title" aria-live="polite"><p class="eyebrow">SELECT A SCHEDULE</p><h3 id="schedule-detail-title">Schedule details</h3><p class="subtle">Choose a schedule to see when it fires and the runs it started.</p></section>
+          </div>
+        </div>
+        <dialog id="schedule-dialog" aria-labelledby="schedule-form-title">
+          <form id="schedule-form" novalidate>
+            <h2 id="schedule-form-title">New schedule</h2>
+            <p id="schedule-form-error" class="inline-warning" role="alert" hidden></p>
+            <div class="form-field"><label for="sf-name">Name</label><input id="sf-name" name="name" maxlength="200" required aria-describedby="sf-name-error" /><span id="sf-name-error" class="field-error"></span></div>
+            <fieldset><legend>What to run</legend>
+              <div class="form-field"><label for="sf-missionId">Mission</label><input id="sf-missionId" name="missionId" list="sf-missions" required aria-describedby="sf-missionId-error" /><datalist id="sf-missions"></datalist><span id="sf-missionId-error" class="field-error"></span></div>
+              <div class="form-field"><label for="sf-repository">Repository</label><input id="sf-repository" name="repository" required aria-describedby="sf-repository-error" /><span id="sf-repository-error" class="field-error"></span></div>
+              <div class="form-field"><label for="sf-prompt">What the run should do</label><textarea id="sf-prompt" name="prompt" rows="3" required aria-describedby="sf-prompt-error"></textarea><span id="sf-prompt-error" class="field-error"></span></div>
+              <div class="form-field"><label for="sf-title">Run title (optional)</label><input id="sf-title" name="title" /></div>
+              <div class="form-field"><label for="sf-nodeId">Node (optional)</label><input id="sf-nodeId" name="nodeId" list="sf-nodes" aria-describedby="sf-nodeId-help" /><datalist id="sf-nodes"></datalist><small id="sf-nodeId-help">Empty: any connected node of the organization.</small></div>
+            </fieldset>
+            <fieldset><legend>When</legend>
+              <div class="radio-row"><label><input type="radio" name="kind" value="recurring" checked /> Recurring</label><label><input type="radio" name="kind" value="once" /> Once</label></div>
+              <div id="sf-recurring">
+                <div class="form-field"><label for="sf-preset">Common times</label><select id="sf-preset"><option value="">Choose…</option></select></div>
+                <div class="form-field"><label for="sf-cron">Cron expression</label><input id="sf-cron" name="cron" placeholder="0 9 * * 1-5" aria-describedby="sf-cron-help sf-cron-error" /><small id="sf-cron-help">Five fields: minute hour day-of-month month day-of-week.</small><span id="sf-cron-error" class="field-error"></span></div>
+                <div class="form-field"><label for="sf-timezone">Time zone</label><select id="sf-timezone" name="timezone" aria-describedby="sf-timezone-help"></select><small id="sf-timezone-help">Command calculates every firing in this zone, daylight saving included.</small></div>
+              </div>
+              <div id="sf-once" hidden>
+                <div class="form-field"><label for="sf-runAt">Date and time</label><input id="sf-runAt" name="runAt" type="datetime-local" aria-describedby="sf-runAt-help sf-runAt-error" /><small id="sf-runAt-help"></small><span id="sf-runAt-error" class="field-error"></span></div>
+              </div>
+            </fieldset>
+            <fieldset><legend>If Command missed firings (it was down)</legend><div id="sf-missed" class="policy-options"></div></fieldset>
+            <fieldset><legend>If the previous run is still going</legend><div id="sf-concurrency" class="policy-options"></div></fieldset>
+            <p class="subtle">Scheduled runs still go through the node's policy and human approval gates.</p>
+            <div class="dialog-actions"><button type="submit" id="schedule-save">Save schedule</button><button type="button" id="schedule-cancel" class="secondary-button">Cancel</button></div>
+          </form>
+        </dialog>
       </section>
       </div>
     </main>

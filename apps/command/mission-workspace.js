@@ -396,9 +396,28 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
   window.addEventListener('online', () => { if (orgId()) void refresh({ keepSelection: true, quiet: true }); });
   window.addEventListener('offline', () => setStream('offline'));
 
+  /** Show one run (a schedule's firing links here), in its organization. */
+  async function openRun(organization, runId) {
+    if (!discoverOrganizations()) return;
+    if (organizations.includes(organization)) $('mission-org').value = organization;
+    else { setState(`Run ${runId} is in ${organization}, which this operator cannot read.`, 'error'); return; }
+    await refresh({ keepSelection: false, quiet: true });
+    if (selected?.runId === runId) return;
+    try {
+      const run = runs.find((candidate) => candidate.runId === runId) || await api.run(organization, runId);
+      await fetchRunDetail(run);
+      renderRuns();
+      setState(`Showing run ${runId}.`, 'info');
+    } catch (error) {
+      setState(error.status === 404 ? `Command has no run ${runId} in ${organization}.` : `Command could not open run ${runId}: ${error.message}`, 'error');
+    }
+  }
+
   return {
     refresh,
+    openRun,
     updateAccess() { discoverOrganizations(); },
+    get missionIds() { return [...new Set(runs.map((run) => run.missionId).filter(Boolean))].sort(); },
     get selectedRun() { return selected; }
   };
 }

@@ -1,5 +1,6 @@
 import { agentsOf, commandMany, createCommandApi, createFixtureApi, limitsOf, nodeState, summarize } from './api.js';
 import { mountMissionWorkspace } from './mission-workspace.js';
+import { mountScheduleWorkspace } from './schedule-workspace.js';
 
 const $ = (id) => document.getElementById(id);
 const config = globalThis.AGENTUX_COMMAND_CONFIG || {};
@@ -9,6 +10,7 @@ const open = new Set();
 let nodes = [];
 let operatorGrants = {};
 let missionWorkspace;
+let scheduleWorkspace;
 
 function setOperator(operator) {
   const signedIn = Boolean(operator);
@@ -19,6 +21,7 @@ function setOperator(operator) {
   $('console-content').hidden = api.mode === 'command' && !signedIn;
   operatorGrants = Object.fromEntries(Object.entries(operator?.organizations || {}).map(([organization, grants]) => [organization, Array.isArray(grants) ? grants : []]));
   missionWorkspace?.updateAccess();
+  scheduleWorkspace?.updateAccess();
   if (!signedIn && api.mode === 'command') {
     $('auth-message').textContent = config.signIn
       ? 'Sign in with your Command account to view and operate your organization.'
@@ -26,13 +29,19 @@ function setOperator(operator) {
   }
 }
 
+const VIEWS = {
+  fleet: ['fleet-view', 'Fleet <span>· nodes and their agents</span>'],
+  missions: ['mission-view', 'Missions <span>· remote runs across enrolled nodes</span>'],
+  schedules: ['schedule-view', 'Schedules <span>· missions Command starts on a timetable</span>']
+};
+
 function switchView(view) {
-  const missions = view === 'missions';
-  $('fleet-view').hidden = missions;
-  $('mission-view').hidden = !missions;
-  document.querySelectorAll('.nav-tab').forEach((button) => button.setAttribute('aria-current', String(button.dataset.view === view)));
-  $('console-title').innerHTML = missions ? 'Missions <span>· remote runs across enrolled nodes</span>' : 'Fleet <span>· nodes and their agents</span>';
-  if (missions) void missionWorkspace.refresh();
+  if (!VIEWS[view]) view = 'fleet';
+  for (const [name, [id]] of Object.entries(VIEWS)) $(id).hidden = name !== view;
+  document.querySelectorAll('.nav-tab').forEach((button) => button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false'));
+  $('console-title').innerHTML = VIEWS[view][1];
+  if (view === 'missions') void missionWorkspace.refresh();
+  if (view === 'schedules') void scheduleWorkspace.refresh();
 }
 
 missionWorkspace = mountMissionWorkspace({
@@ -44,6 +53,21 @@ missionWorkspace = mountMissionWorkspace({
     open.add(nodeId);
     render();
     document.querySelector(`[data-open="${CSS.escape(nodeId)}"]`)?.scrollIntoView({ block: 'center' });
+  }
+});
+
+scheduleWorkspace = mountScheduleWorkspace({
+  config,
+  getNodes: () => nodes,
+  getGrants: () => operatorGrants,
+  getMissionIds: () => missionWorkspace.missionIds,
+  onOpenRun: (organizationId, runId) => {
+    $('mission-view').hidden = false;
+    $('fleet-view').hidden = true;
+    $('schedule-view').hidden = true;
+    document.querySelectorAll('.nav-tab').forEach((button) => button.setAttribute('aria-current', button.dataset.view === 'missions' ? 'page' : 'false'));
+    $('console-title').innerHTML = VIEWS.missions[1];
+    void missionWorkspace.openRun(organizationId, runId).then(() => $('run-title')?.focus());
   }
 });
 
@@ -147,6 +171,7 @@ async function refresh() {
     const [instance, list, enrolled] = await Promise.all([api.instance(), api.nodes(), api.enrollments().catch(() => [])]);
     nodes = list;
     missionWorkspace.updateAccess();
+    scheduleWorkspace.updateAccess();
     $('instance').textContent = `Command server ${instance.instanceId}${api.mode === 'fixture' ? ' · demo data' : ''}`;
     $('connection-status').textContent = api.mode === 'fixture' ? 'fixture' : 'connected';
     renderEnrollments(enrolled);

@@ -74,6 +74,29 @@ run. Command currently returns at most 200 runs per organization and provides
 no pagination parameter for that endpoint; older runs therefore cannot be
 loaded by the current API.
 
+### Schedules
+
+**Schedules** lists the organization's mission schedules from Command
+(`/v1/organizations/<org>/schedules`): each one's mission, owner, state,
+cron expression and IANA time zone or one-time UTC time, next and last
+firing, and its missed-firing (`skip`, `run_once`, `run_all`) and concurrency
+(`skip`, `queue`, `allow`) policies. Times are shown in the zone the
+recurrence is calculated in, and the zone is always named. A schedule's
+firings show whether each started a run, was skipped, or failed to start,
+with Command's reason, and a started run links to it in the Mission
+workspace.
+
+Operators with `node.command` in the organization create, edit, pause,
+resume and delete schedules; with only `organization.read` they see them and
+are told what changing them takes. Every change goes to Command and the view
+is then reloaded from it, so a refused change is reported and never shown as
+done. An edit carries the revision it started from: if someone saved first,
+the form says so and saving again is a deliberate choice to replace their
+change. The view says that a firing only starts a run, which still goes
+through node policy and human approval gates. Its logic is
+`apps/command/schedules.js`; Office's schedule screens are tracked in
+[#23](https://github.com/agentux-os/agentux-apps/issues/23).
+
 ## Releases and CI, per app
 
 Each app has its own version (`apps/<app>/VERSION`), CI and release:
