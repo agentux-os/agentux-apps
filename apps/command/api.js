@@ -8,7 +8,7 @@ async function readJSON(response) {
 /** The commands an operator may send a node (AUXP command → node). */
 export const NODE_COMMANDS = ['run.snapshot', 'run.cancel', 'request.resolve', 'bus.post', 'harness.list', 'harness.test', 'limits.clear', 'preferences.set', 'run.start'];
 
-export function createCommandApi({ fetchImpl = fetch }) {
+export function createCommandApi({ fetchImpl = fetch } = {}) {
   const request = async (path, options = {}) => {
     const response = await fetchImpl(path, {
       credentials: 'same-origin',

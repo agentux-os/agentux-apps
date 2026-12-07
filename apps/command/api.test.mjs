@@ -16,6 +16,8 @@ const fetchImpl = async (url, options) => {
   return { ok: false, status: 503, json: async () => ({ error: 'the node is not connected' }) };
 };
 const api = createCommandApi({ fetchImpl });
+// app.js builds it with no options against a real Command: that must not throw.
+assert.equal(createCommandApi().mode, 'command');
 
 const listed = await api.command('node-a', 'harness.list');
 assert.deepEqual(listed, { ok: true, nodeId: 'node-a', commandId: 'c1', result: { listed: true } });
