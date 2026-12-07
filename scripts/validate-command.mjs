@@ -31,6 +31,7 @@ await import('../apps/command/api.test.mjs');
 await import('../apps/command/mission.test.mjs');
 await import('../apps/command/activity.test.mjs');
 await import('../apps/command/schedules.test.mjs');
+await (await import('./shared-schedules.mjs')).checkSharedSchedules();
 const { shipped, version } = await import('./bundle.mjs');
 if (shipped('apps/command').some((f) => f.endsWith('.test.mjs'))) throw new Error('the console bundle would ship tests');
 version('apps/command');

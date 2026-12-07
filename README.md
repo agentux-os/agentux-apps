@@ -94,8 +94,9 @@ done. An edit carries the revision it started from: if someone saved first,
 the form says so and saving again is a deliberate choice to replace their
 change. The view says that a firing only starts a run, which still goes
 through node policy and human approval gates. Its logic is
-`apps/command/schedules.js`; Office's schedule screens are tracked in
-[#23](https://github.com/agentux-os/agentux-apps/issues/23).
+`apps/command/schedules.js` and `apps/command/schedule-workspace.js`, which
+Office's Schedules page uses too (each app ships a copy;
+`scripts/shared-schedules.mjs` fails the checks if they differ).
 
 ## Releases and CI, per app
 
@@ -166,6 +167,17 @@ turns a projection into what the page shows, and `apps/office/api.js` talks
 to Command. Both are tested (`api.test.mjs`, `model.test.mjs`): loading,
 empty, stale, degraded, denied, unavailable and populated states, approval
 outcomes, and the live stream.
+
+### Schedules
+
+`schedules.html`, linked from the floor and the editor, is the same
+Schedules view as the Command console's, for the configured organization:
+its mission schedules with their zone, next and last firing, policies and
+firings, and create, edit, pause, resume and delete for operators with
+`node.command`. A firing's run opens on the floor at its address
+(`./#/run/<id>`). The missions offered in the form are those of the
+organization's projection. Without Command it shows demo schedules kept in
+memory, with Command's rules for revisions and pause and resume.
 
 ### Organization editor
 

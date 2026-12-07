@@ -35,6 +35,41 @@ export function createScheduleApi({ fetchImpl = fetch } = {}) {
   };
 }
 
+/**
+ * The same API over memory, for a page's demo mode: Command's rules for
+ * revisions, pause and resume, and soft delete. It cannot evaluate cron, so a
+ * schedule created here has no next firing.
+ */
+export function createFixtureScheduleApi({ organizationId = 'org-demo', subject = 'demo', schedules = [], occurrences = {} } = {}) {
+  const store = new Map(schedules.map((schedule) => [schedule.scheduleId, structuredClone(schedule)]));
+  let count = store.size;
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const find = (id) => { const found = store.get(id); if (!found || found.status === 'deleted') throw fail(404, 'schedule not found'); return found; };
+  const copy = (value) => structuredClone(value);
+  const touch = (schedule) => { schedule.revision += 1; schedule.updatedAt = new Date().toISOString(); return copy(schedule); };
+  return {
+    mode: 'fixture',
+    list: async () => [...store.values()].filter((schedule) => schedule.status !== 'deleted').map(copy),
+    get: async (org, id) => ({ schedule: copy(find(id)), occurrences: copy(occurrences[id] || []) }),
+    create: async (org, body) => {
+      count += 1;
+      const now = new Date().toISOString();
+      const schedule = { scheduleId: `schedule-demo-${count}`, organizationId, ...body, cron: body.cron ?? null, timezone: body.timezone ?? null, runAt: body.runAt ?? null, status: 'active', nextRunAt: body.runAt ?? null, lastRunAt: null, lastRunId: null, createdBy: subject, createdAt: now, updatedAt: now, revision: 1 };
+      store.set(schedule.scheduleId, schedule);
+      return copy(schedule);
+    },
+    update: async (org, id, expectedRevision, body) => {
+      const schedule = find(id);
+      if (schedule.revision !== expectedRevision) throw fail(409, 'schedule changed meanwhile; retry');
+      Object.assign(schedule, { cron: null, timezone: null, runAt: null }, body, { nextRunAt: body.runAt ?? schedule.nextRunAt });
+      return touch(schedule);
+    },
+    pause: async (org, id) => { const schedule = find(id); if (schedule.status !== 'active') throw fail(409, 'schedule cannot perform that action'); schedule.status = 'paused'; return touch(schedule); },
+    resume: async (org, id) => { const schedule = find(id); if (schedule.status !== 'paused') throw fail(409, 'schedule cannot perform that action'); schedule.status = 'active'; return touch(schedule); },
+    remove: async (org, id) => { const schedule = find(id); schedule.status = 'deleted'; schedule.nextRunAt = null; touch(schedule); return { deleted: true, scheduleId: id }; }
+  };
+}
+
 const grantsIn = (grants, org) => grants?.[org] || grants?.['*'] || [];
 export const canReadSchedules = (grants, org) => grantsIn(grants, org).includes('organization.read');
 /** Creating, editing, pausing, resuming and deleting take node.command, like starting a run. */
@@ -217,11 +252,15 @@ export function actionBlock({ canManage, offline, status }) {
  * calculated in), its policies, its actions, and its firings, each linked
  * to the run it started.
  */
-export function renderScheduleDetail({ schedule, occurrences = [] }, { canManage = false, offline = false } = {}) {
+export function renderScheduleDetail({ schedule, occurrences = [] }, { canManage = false, offline = false, runHref = null } = {}) {
   const zone = scheduleZone(schedule);
   const blocked = actionBlock({ canManage, offline, status: schedule.status });
   const disabled = blocked ? ' disabled' : '';
-  const runButton = (runId, text) => runId ? `<button type="button" class="link-button" data-open-run="${esc(runId)}">${esc(text || runId)}</button>` : '';
+  // A page that opens runs by address (Office: `./#/run/<id>`) links them;
+  // the console opens them in its Mission workspace from a button.
+  const runButton = (runId, text) => !runId ? ''
+    : runHref ? `<a class="link-button" href="${esc(runHref(runId))}">${esc(text || runId)}</a>`
+      : `<button type="button" class="link-button" data-open-run="${esc(runId)}">${esc(text || runId)}</button>`;
   const zoneNote = schedule.cron
     ? `Recurrence is calculated in ${esc(zone)}; times below are shown in that zone.`
     : 'A one-time schedule is stored in UTC; times below are shown in UTC.';

@@ -25,6 +25,17 @@ await import('../apps/office/detail.test.mjs');
 await import('../apps/office/harden.test.mjs');
 await import('../apps/office/editor.test.mjs');
 await import('./serve-office.test.mjs');
+await (await import('./shared-schedules.mjs')).checkSharedSchedules();
+
+const schedulesPage = await readFile(new URL('../apps/office/schedules.html', import.meta.url), 'utf8');
+for (const marker of ['schedule-list', 'schedule-detail', 'schedule-dialog', 'schedule-state', 'schedules-page.js', 'back to the floor']) {
+  if (!schedulesPage.includes(marker)) throw new Error(`missing schedules surface: ${marker}`);
+}
+const schedulesScript = await readFile(new URL('../apps/office/schedules-page.js', import.meta.url), 'utf8');
+for (const marker of ['mountScheduleWorkspace', 'runHref', '/v1/auth/me', 'createFixtureScheduleApi']) {
+  if (!schedulesScript.includes(marker)) throw new Error(`missing schedules behavior: ${marker}`);
+}
+if (!html.includes('href="schedules.html"')) throw new Error('the floor does not link to the schedules');
 
 const editor = await readFile(new URL('../apps/office/editor.html', import.meta.url), 'utf8');
 for (const marker of ['sections', 'problems', 'changes', 'reviews', 'history', 'publish', 'state-banner', 'editor.js']) {
@@ -34,7 +45,7 @@ for (const marker of ['sections', 'problems', 'changes', 'reviews', 'history', '
 const { shipped, version } = await import('./bundle.mjs');
 const files = shipped('apps/office');
 if (files.some((f) => f.endsWith('.test.mjs'))) throw new Error('the Office bundle would ship tests');
-for (const needed of ['index.html', 'editor.html', 'app.js', 'editor.js', 'styles.css']) {
+for (const needed of ['index.html', 'editor.html', 'schedules.html', 'app.js', 'editor.js', 'schedules-page.js', 'schedules.js', 'schedule-workspace.js', 'styles.css']) {
   if (!files.includes(needed)) throw new Error(`the Office bundle would miss ${needed}`);
 }
 version('apps/office');

@@ -13,6 +13,7 @@ on:
       - apps/command/**
       - scripts/serve-command.mjs
       - scripts/validate-command.mjs
+      - scripts/shared-schedules.mjs
       - scripts/bundle.mjs
       - package.json
       - package-lock.json
