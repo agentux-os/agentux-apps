@@ -5,12 +5,14 @@ const script = await readFile(new URL('../apps/command/app.js', import.meta.url)
 const mission = await readFile(new URL('../apps/command/mission.js', import.meta.url), 'utf8');
 const workspace = await readFile(new URL('../apps/command/mission-workspace.js', import.meta.url), 'utf8');
 const typedActivity = await readFile(new URL('../apps/command/activity.js', import.meta.url), 'utf8');
+const schedules = await readFile(new URL('../apps/command/schedules.js', import.meta.url), 'utf8');
+const scheduleWorkspace = await readFile(new URL('../apps/command/schedule-workspace.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../apps/command/styles.css', import.meta.url), 'utf8');
 
-for (const marker of ['node-rows', 'batch', 'prefs-editor', 'token-form', 'enrollments', 'metric-limits', 'mission-view', 'mission-activity', 'mission-approvals', 'agent-activity']) {
+for (const marker of ['node-rows', 'batch', 'prefs-editor', 'token-form', 'enrollments', 'metric-limits', 'mission-view', 'mission-activity', 'mission-approvals', 'agent-activity', 'schedule-view', 'schedule-dialog', 'data-view="schedules"']) {
   if (!html.includes(marker)) throw new Error(`missing Command console surface: ${marker}`);
 }
-for (const marker of ['commandMany', 'issueTokens', 'limits.clear', 'harness.test', 'preferences.set', 'request.resolve', 'run.cancel', 'escape(', 'mountMissionWorkspace']) {
+for (const marker of ['commandMany', 'issueTokens', 'limits.clear', 'harness.test', 'preferences.set', 'request.resolve', 'run.cancel', 'escape(', 'mountMissionWorkspace', 'mountScheduleWorkspace', 'openRun']) {
   if (!script.includes(marker)) throw new Error(`missing Command console behavior: ${marker}`);
 }
 for (const marker of ['activityForEvent', 'orderedActivity', 'approval.decide', 'node.command', 'withCredentials']) {
@@ -19,12 +21,16 @@ for (const marker of ['activityForEvent', 'orderedActivity', 'approval.decide', 
 for (const marker of ['buildActivityTree', 'renderActivityTree', 'execution.activity', 'loadRunActivity', 'esc(']) {
   if (!(typedActivity + mission + workspace).includes(marker)) throw new Error(`missing typed agent activity behavior: ${marker}`);
 }
-for (const marker of ['table.nodes', '.agent.limited', '.token-form', '.mission-layout', '.activity-tree', '@media (max-width: 600px)']) {
+for (const marker of ['/schedules', 'expectedRevision', 'node.command', 'organization.read', 'data-open-run', 'esc(', 'run_once', 'queue']) {
+  if (!(schedules + scheduleWorkspace).includes(marker)) throw new Error(`missing schedule management behavior: ${marker}`);
+}
+for (const marker of ['table.nodes', '.agent.limited', '.token-form', '.mission-layout', '.activity-tree', '.firing-table', '@media (max-width: 600px)']) {
   if (!css.includes(marker)) throw new Error(`missing Command console style: ${marker}`);
 }
 await import('../apps/command/api.test.mjs');
 await import('../apps/command/mission.test.mjs');
 await import('../apps/command/activity.test.mjs');
+await import('../apps/command/schedules.test.mjs');
 const { shipped, version } = await import('./bundle.mjs');
 if (shipped('apps/command').some((f) => f.endsWith('.test.mjs'))) throw new Error('the console bundle would ship tests');
 version('apps/command');
