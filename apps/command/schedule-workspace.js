@@ -13,7 +13,7 @@ const FIELDS = ['name', 'missionId', 'repository', 'prompt', 'title', 'nodeId', 
  * their firings, and the actions on them. Every change is sent to Command and
  * the view is then reloaded from it: nothing shows a change Command refused.
  */
-export function mountScheduleWorkspace({ api = createScheduleApi(), config = {}, getNodes = () => [], getGrants = () => ({}), getMissionIds = () => [], onOpenRun = () => {} } = {}) {
+export function mountScheduleWorkspace({ api = createScheduleApi(), config = {}, getNodes = () => [], getGrants = () => ({}), getMissionIds = () => [], onOpenRun = () => {}, runHref = null } = {}) {
   let schedules = [];
   let detail = null;
   let selectedId = null;
@@ -73,7 +73,7 @@ export function mountScheduleWorkspace({ api = createScheduleApi(), config = {},
   function renderDetail() {
     if (!detail) { clearDetail(); return; }
     const focused = document.activeElement?.closest?.('#schedule-detail') ? document.activeElement.dataset.scheduleAction || document.activeElement.dataset.openRun : null;
-    $('schedule-detail').innerHTML = renderScheduleDetail(detail, { canManage: canManage(), offline: offline() });
+    $('schedule-detail').innerHTML = renderScheduleDetail(detail, { canManage: canManage(), offline: offline(), runHref });
     if (focused) $('schedule-detail').querySelector(`[data-schedule-action="${CSS.escape(focused)}"], [data-open-run="${CSS.escape(focused)}"]`)?.focus();
   }
 

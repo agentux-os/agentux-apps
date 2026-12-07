@@ -45,7 +45,31 @@ const command = createServer((request, response) => {
     request.on('data', (c) => { body += c; });
     return request.on('end', () => { scenario.decisions.push(JSON.parse(body)); setTimeout(() => send(200, { ok: true, organizationId: 'acme', approvalId: 'ap-1', decision: JSON.parse(body).decision }), 300); });
   }
+  if (url.pathname === '/v1/auth/me') return send(200, { subject: 'oidc:maya', organizations: { acme: scenario.grants } });
+  const schedulePath = /^\/v1\/organizations\/acme\/schedules(?:\/([^/]+)(?:\/(pause|resume))?)?$/.exec(url.pathname);
+  if (schedulePath) {
+    const [, id, action] = schedulePath;
+    const schedule = scenario.schedules[id];
+    if (!id) return send(200, { organizationId: 'acme', schedules: Object.values(scenario.schedules).filter((s) => s.status !== 'deleted') });
+    if (!schedule) return send(404, { error: 'schedule not found' });
+    if (request.method === 'GET') return send(200, { schedule, occurrences: scenario.occurrences });
+    if (scenario.scheduleRefusal) return send(scenario.scheduleRefusal, { error: 'forbidden' });
+    if (action === 'pause') { schedule.status = 'paused'; schedule.revision += 1; return send(200, schedule); }
+    if (action === 'resume') { schedule.status = 'active'; schedule.revision += 1; return send(200, schedule); }
+  }
   send(404, { error: 'not found' });
+});
+const scheduleFixture = () => ({
+  scheduleId: 'schedule-1', organizationId: 'acme', name: 'Weekly release', status: 'active', revision: 1,
+  input: { missionId: 'ship', repository: 'acme/app', prompt: 'Cut the release candidate' },
+  cron: '0 9 * * 1', timezone: 'America/Sao_Paulo', runAt: null, missedPolicy: 'run_once', concurrencyPolicy: 'skip',
+  nextRunAt: '2026-12-14T12:00:00Z', lastRunAt: '2026-12-07T12:00:00Z', lastRunId: 'run-1', createdBy: 'oidc:maya', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z'
+});
+Object.assign(scenario, {
+  grants: ['organization.read', 'node.command'],
+  schedules: { 'schedule-1': scheduleFixture() },
+  occurrences: [{ scheduleId: 'schedule-1', scheduledFor: '2026-12-07T12:00:00Z', runId: 'run-1', status: 'dispatched', error: '', run: { runId: 'run-1', status: 'waiting' } }],
+  scheduleRefusal: 0
 });
 
 let browser;
@@ -241,4 +265,49 @@ test('Office speaks Portuguese to a Portuguese browser', async () => {
   assert.equal(await p.textContent('[data-i18n="label.active"]'), 'Trabalho ativo');
   assert.equal(await p.textContent('button[data-decision="approved"]'), 'Aprovar');
   assert.equal(await p.getAttribute('html', 'lang'), 'pt-BR');
+});
+
+test('the schedules page and its form have no serious accessibility problems', async () => {
+  const p = await page(`${demo}/schedules.html`);
+  await p.waitForSelector('#schedule-detail-title:not(:empty)');
+  await p.waitForFunction(() => document.getElementById('schedule-detail-title').textContent !== 'Schedule details');
+  assert.deepEqual(await violations(p), []);
+  await p.click('#schedule-new');
+  await p.waitForSelector('#schedule-dialog[open]');
+  assert.deepEqual(await violations(p), []);
+});
+
+test('a schedule is paused and resumed in Command, a refusal changes nothing, and a firing opens its run on the floor', async () => {
+  scenario.schedules = { 'schedule-1': scheduleFixture() };
+  scenario.grants = ['organization.read', 'node.command'];
+  const p = await page(`${live}/schedules.html`);
+  await p.waitForSelector('[data-schedule-action="pause"]:not([disabled])');
+  assert.match(await p.textContent('#schedule-detail'), /Mon, 14 Dec 2026, 09:00 \(America\/Sao_Paulo\)/, 'next firing in the schedule zone');
+  await p.click('[data-schedule-action="pause"]');
+  await p.waitForSelector('[data-schedule-action="resume"]');
+  assert.equal(scenario.schedules['schedule-1'].status, 'paused');
+  await p.click('[data-schedule-action="resume"]');
+  await p.waitForSelector('[data-schedule-action="pause"]:not([disabled])');
+  assert.equal(scenario.schedules['schedule-1'].status, 'active');
+
+  scenario.scheduleRefusal = 403;
+  await p.click('[data-schedule-action="pause"]');
+  await p.waitForFunction(() => /permission/.test(document.getElementById('schedule-state').textContent));
+  assert.equal(scenario.schedules['schedule-1'].status, 'active');
+  assert.ok(await p.$('[data-schedule-action="pause"]'), 'still shown as active');
+  scenario.scheduleRefusal = 0;
+
+  await p.click('#schedule-detail table a[href="./#/run/run-1"]');
+  await p.waitForSelector('#detail[open] #detail-title');
+  assert.equal(new URL(p.url()).hash, '#/run/run-1');
+});
+
+test('a reader sees the schedules and is told what changing them takes', async () => {
+  scenario.grants = ['organization.read'];
+  const p = await page(`${live}/schedules.html`);
+  await p.waitForSelector('[data-schedule-action="edit"]');
+  assert.ok(await p.isDisabled('[data-schedule-action="edit"]'));
+  assert.ok(await p.isDisabled('#schedule-new'));
+  assert.match(await p.textContent('#schedule-detail'), /takes node\.command/);
+  scenario.grants = ['organization.read', 'node.command'];
 });

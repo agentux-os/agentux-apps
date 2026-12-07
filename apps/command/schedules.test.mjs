@@ -171,3 +171,27 @@ const schedule = (extra = {}) => ({
 }
 
 console.log('schedules: ok');
+
+// A page that opens runs by address links them instead.
+{
+  const occurrences = [{ scheduledFor: '2026-12-07T12:00:00Z', runId: 'scheduled-abc', status: 'dispatched', run: { status: 'completed' } }];
+  const html = renderScheduleDetail({ schedule: schedule(), occurrences }, { runHref: (id) => `./#/run/${encodeURIComponent(id)}` });
+  assert.match(html, /<a class="link-button" href=".\/#\/run\/scheduled-abc">scheduled-abc<\/a> \(completed\)/);
+  assert.doesNotMatch(html, /data-open-run/);
+}
+
+// The demo API keeps Command's rules.
+{
+  const { createFixtureScheduleApi } = await import('./schedules.js');
+  const api = createFixtureScheduleApi({ organizationId: 'acme', schedules: [schedule()] });
+  await api.pause('acme', 'schedule-1');
+  await assert.rejects(api.pause('acme', 'schedule-1'), (error) => error.status === 409);
+  await assert.rejects(api.update('acme', 'schedule-1', 3, {}), (error) => error.status === 409, 'a stale revision is refused');
+  assert.equal((await api.resume('acme', 'schedule-1')).status, 'active');
+  const made = await api.create('acme', { name: 'Once', input: schedule().input, runAt: '2026-12-24T12:00:00Z', missedPolicy: 'skip', concurrencyPolicy: 'skip' });
+  assert.equal((await api.list('acme')).length, 2);
+  await api.remove('acme', made.scheduleId);
+  await assert.rejects(api.get('acme', made.scheduleId), (error) => error.status === 404);
+  assert.equal((await api.list('acme')).length, 1);
+}
+console.log('schedules (links, demo): ok');

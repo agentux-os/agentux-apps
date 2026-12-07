@@ -16,6 +16,7 @@ on:
       - apps/office/**
       - scripts/serve-office*.mjs
       - scripts/validate-office.mjs
+      - scripts/shared-schedules.mjs
       - scripts/bundle.mjs
       - tests/browser.test.mjs
       - containers/office/**

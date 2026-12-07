@@ -55,7 +55,7 @@ const messages = {
     'label.area': 'Area', 'label.mission': 'Mission', 'label.status': 'Status',
     'label.allAreas': 'All areas', 'label.allMissions': 'All missions', 'label.allStatuses': 'All statuses',
     'label.clear': 'Clear filters', 'label.queue': 'Pending approvals', 'label.floor': 'Nodes, agents and runs',
-    'label.events': 'What is happening', 'label.edit': 'edit the organization',
+    'label.events': 'What is happening', 'label.edit': 'edit the organization', 'label.schedules': 'schedules',
     'status.active': 'Active', 'status.waiting': 'Waiting', 'status.blocked': 'Blocked', 'status.complete': 'Complete', 'status.idle': 'Idle'
   },
   'pt-BR': {
@@ -110,7 +110,7 @@ const messages = {
     'label.area': 'Área', 'label.mission': 'Missão', 'label.status': 'Status',
     'label.allAreas': 'Todas as áreas', 'label.allMissions': 'Todas as missões', 'label.allStatuses': 'Todos os status',
     'label.clear': 'Limpar filtros', 'label.queue': 'Aprovações pendentes', 'label.floor': 'Nós, agentes e execuções',
-    'label.events': 'O que está acontecendo', 'label.edit': 'editar a organização',
+    'label.events': 'O que está acontecendo', 'label.edit': 'editar a organização', 'label.schedules': 'agendamentos',
     'status.active': 'Ativo', 'status.waiting': 'Aguardando', 'status.blocked': 'Bloqueado', 'status.complete': 'Concluído', 'status.idle': 'Ocioso'
   }
 };
