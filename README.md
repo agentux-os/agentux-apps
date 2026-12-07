@@ -40,13 +40,32 @@ event log cursor.
 Run and step states, attempt numbers, node assignments, approval requests,
 decisions, and artifacts come from current run records, Office projections,
 and current run/step/approval/session events. Unknown event types remain
-readable and can be given a typed renderer in `apps/command/mission.js` when
-the Protocol activity contract is available. Approval decisions use the
+readable in the timeline. Approval decisions use the
 operator's `approval.decide` grant and Command's organization-scoped,
 idempotent resolution API. Cancellation uses `node.command`; stale projections
 disable it, and the UI says when Command cannot confirm delivery to a
-disconnected node. No pause/resume, free-form chat, delegation, or synthetic
-task payloads are presented.
+disconnected node. No pause/resume, free-form chat, delegation controls, or
+synthetic task payloads are presented.
+
+**Agent activity** shows the run's typed AUXP execution activity
+(`execution.activity.v1`) as a tree, above the run timeline: plans, tasks and
+their sub-tasks (by `parentTaskId`), each task's status and attempts (a retry
+keeps the task's identity and counts earlier attempts), tool calls with their
+progress, delegations, assignments and handoffs with whether a result came
+back, and published artifacts. It loads
+`/v1/organizations/<org>/runs/<run>/activity` page by page from its `next`
+cursor and adds `execution.activity` events from the live stream. Entries are
+deduplicated by event ID and kept in Command's log order and each node's own
+sequence; the panel says that events from different nodes have no common
+order. Everything comes from what nodes reported: nothing is inferred from
+run status or narration, and the contract carries no raw tool input or
+output. Text from nodes is escaped, and only `https` artifact links open
+(`artifact://` references stay text). Entries of another schema version or of
+a type this console does not know are counted, not shaped into tasks. The
+panel reports the node's freshness and any `historyGap` Command returns, and
+falls back to the run timeline when a Command does not serve the endpoint,
+refuses access, or a node sends no typed activity. Its logic is
+`apps/command/activity.js`.
 
 The workspace states whether the stream is live, reconnecting, stale,
 unavailable, or offline. It limits the initial run list rendering and supports
