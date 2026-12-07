@@ -1,5 +1,7 @@
-// Mission workspace adapter for Command's current durable run and Office
-// event APIs. Event labels can be extended as later typed activity arrives.
+// Mission workspace adapter for Command's durable run, Office event and
+// typed run activity APIs.
+
+import { activityTypeLabel, activityTypeTone } from './activity.js';
 
 async function readJSON(response) {
   try { return await response.json(); } catch { return null; }
@@ -47,6 +49,9 @@ export function createMissionApi({ fetchImpl = fetch, EventSourceImpl = globalTh
       });
       return () => source.close();
     },
+    /** One page of a run's typed activity (execution.activity.v1), after a cursor. */
+    activity: (organizationId, runId, after = 0, limit = 1000) =>
+      request(`${orgPath(organizationId)}/runs/${encodeURIComponent(runId)}/activity?after=${Math.max(0, Number(after) || 0)}&limit=${limit}`),
     cancel: (organizationId, runId) => request(`${orgPath(organizationId)}/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
     resolveApproval: (organizationId, approvalId, decision, reason, idempotencyKey) => request(`/v1/approvals/${encodeURIComponent(approvalId)}/resolve`, {
       method: 'POST', body: JSON.stringify({ organizationId, decision: decision === 'denied' ? 'rejected' : decision, reason, idempotencyKey })
@@ -76,10 +81,21 @@ const humanize = (value = '') => {
   return words ? words[0].toUpperCase() + words.slice(1) : 'Activity';
 };
 
-/** An extension point for future typed Command activity without fabricating payloads. */
+/** A timeline row for one Command event; typed activity is labelled by its own type, never inferred. */
 export function activityForEvent(event = {}) {
-  const [title, tone] = ACTIVITY.get(event.eventType) || [humanize(event.eventType), 'muted'];
   const data = event.data || {};
+  const typed = event.eventType === 'execution.activity' ? data.activity : null;
+  if (typed && typeof typed === 'object') {
+    return {
+      title: activityTypeLabel(typed.type),
+      tone: activityTypeTone(typed.type),
+      time: event.occurredAt || event.receivedAt || '',
+      nodeId: event.nodeId || '',
+      detail: [typed.taskName, typed.toolName, typed.summary].filter((part) => typeof part === 'string' && part).join(' · '),
+      eventType: event.eventType
+    };
+  }
+  const [title, tone] = ACTIVITY.get(event.eventType) || [humanize(event.eventType), 'muted'];
   return {
     title,
     tone,
@@ -119,6 +135,33 @@ export async function replayRunActivity(api, organizationId, run, { maxPages = 5
     if (cursor <= previous) return { events: orderedActivity(entries), cursor, truncated: true };
   }
   return { events: orderedActivity(entries), cursor, truncated: page.events.length === 1000 };
+}
+
+/**
+ * A run's typed activity, every page from the start. `available: false` when
+ * this Command does not serve the endpoint (older releases answer 404); a
+ * refusal (401/403) or any other failure is thrown for the caller to explain.
+ */
+export async function loadRunActivity(api, organizationId, runId, { limit = 1000, maxPages = 20 } = {}) {
+  const activities = [];
+  let after = 0;
+  let last = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    try {
+      last = await api.activity(organizationId, runId, after, limit);
+    } catch (error) {
+      if (error.status === 404 && page === 0) return { available: false, activities: [], next: 0, truncated: false };
+      throw error;
+    }
+    const items = Array.isArray(last?.activities) ? last.activities : [];
+    activities.push(...items);
+    const next = Number(last?.next) || after;
+    if (items.length < limit || next <= after) {
+      return { available: true, activities, next, truncated: false, freshness: last?.freshness, nodePresence: last?.nodePresence, historyGap: last?.historyGap };
+    }
+    after = next;
+  }
+  return { available: true, activities, next: after, truncated: true, freshness: last?.freshness, nodePresence: last?.nodePresence, historyGap: last?.historyGap };
 }
 
 export function canDecideApproval(grants, organizationId, freshness) {

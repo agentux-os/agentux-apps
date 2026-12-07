@@ -1,11 +1,12 @@
-import { createMissionApi, orderedActivity, activityForEvent, runConnectionState, replayRunActivity, canDecideApproval, canCancelRun } from './mission.js';
+import { createMissionApi, orderedActivity, activityForEvent, runConnectionState, replayRunActivity, loadRunActivity, canDecideApproval, canCancelRun } from './mission.js';
+import { activityEntryFromEvent, buildActivityTree, renderActivityTree } from './activity.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const date = (value) => value ? new Date(value).toLocaleString() : 'Time not reported';
 const label = (value) => String(value || 'unknown').replace(/[_-]+/g, ' ');
 const rowsOf = (value) => Object.values(value || {});
-const detailRunId = (entry) => entry?.event?.runId || entry?.event?.data?.runId || '';
+const detailRunId = (entry) => entry?.event?.runId || entry?.event?.data?.runId || entry?.event?.data?.activity?.runId || '';
 
 /** Attach the organization scoped mission workspace to the Command console. */
 export function mountMissionWorkspace({ api = createMissionApi(), config = {}, getNodes = () => [], getGrants = () => ({}), onOpenNode = () => {} } = {}) {
@@ -14,6 +15,7 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
   let selected = null;
   let projection = null;
   let activity = [];
+  let typed = { state: 'idle', activities: [] };
   let closeStream = null;
   let cursor = 0;
   let streamState = 'loading';
@@ -74,6 +76,42 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     $('mission-approvals').innerHTML = '<p class="subtle">Select a run to see its approvals.</p>';
     $('mission-artifacts').innerHTML = '<p class="subtle">Select a run to see its results.</p>';
     $('mission-node').innerHTML = '<p class="subtle">Node information appears with a selected run.</p>';
+    typed = { state: 'idle', activities: [] };
+    renderTyped(message);
+  }
+
+  const FRESHNESS = { fresh: 'node reporting', degraded: 'node reporting intermittently', stale: 'node not reporting: this may be out of date', unknown: 'node presence unknown' };
+
+  /** The typed task and delegation tree, or why there is none. */
+  function renderTyped(idleMessage = 'Select a run to load its agent activity.') {
+    const tree = buildActivityTree(typed.activities);
+    const empty = (text) => { $('agent-activity').replaceChildren(); $('agent-activity-empty').hidden = false; $('agent-activity-empty').textContent = text; };
+    const notices = [];
+    if (typed.historyGap) notices.push(`The node's history before sequence ${typed.historyGap.throughSequence} could not be verified, so activity from that period may be missing.`);
+    if (typed.truncated) notices.push('This run has more typed activity than one load returns. The tree shows the loaded part and continues with live events.');
+    $('agent-activity-notice').hidden = notices.length === 0;
+    $('agent-activity-notice').textContent = notices.join(' ');
+    $('agent-activity-meta').textContent = typed.state === 'ready'
+      ? `${tree.count} ${tree.count === 1 ? 'event' : 'events'}${tree.nodes.length ? ` · ${tree.nodes.join(', ')}` : ''}${typed.freshness ? ` · ${FRESHNESS[typed.freshness] || typed.freshness}` : ''}`
+      : '';
+    if (typed.state === 'idle') return empty(idleMessage);
+    if (typed.state === 'loading') return empty('Loading agent activity…');
+    if (typed.state === 'denied') return empty('Command denied access to this run\'s agent activity.');
+    if (typed.state === 'error') return empty(`Agent activity is unavailable: ${typed.error}. The run timeline below still shows what Command recorded.`);
+    if (typed.state === 'unsupported') return empty('This Command does not serve typed agent activity. The run timeline below shows what it recorded.');
+    if (!tree.count) return empty('No typed agent activity has been reported for this run. Nodes that do not send execution.activity.v1 report only the run timeline below.');
+    // A live event redraws the tree: keep what the operator collapsed and
+    // where the keyboard focus was.
+    const panel = $('agent-activity');
+    const collapsed = new Set([...panel.querySelectorAll('details[data-task]:not([open])')].map((d) => d.dataset.task));
+    const focused = panel.contains(document.activeElement) ? document.activeElement.closest('details[data-task]')?.dataset.task : null;
+    $('agent-activity-empty').hidden = true;
+    $('agent-activity-empty').textContent = '';
+    panel.innerHTML = renderActivityTree(tree);
+    for (const details of panel.querySelectorAll('details[data-task]')) {
+      if (collapsed.has(details.dataset.task)) details.open = false;
+      if (focused !== null && focused !== undefined && details.dataset.task === focused) details.querySelector('summary')?.focus();
+    }
   }
 
   function visibleRuns() {
@@ -194,21 +232,33 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     activity = [];
     cursor = 0;
     projection = null;
+    typed = { state: 'loading', activities: [] };
     renderRun(run);
+    renderTyped();
     $('activity-empty').textContent = 'Loading durable activity…';
     $('activity-notice').hidden = true;
     try {
-      const [detail, currentProjection, replayed] = await Promise.all([
-        api.run(organization, run.runId), api.projection(organization), replayRunActivity(api, organization, run)
+      const [detail, currentProjection, replayed, typedLoad] = await Promise.all([
+        api.run(organization, run.runId), api.projection(organization), replayRunActivity(api, organization, run),
+        loadRunActivity(api, organization, run.runId).catch((error) => ({ error }))
       ]);
       if (generation !== detailGeneration) return;
       selected = detail;
       projection = currentProjection;
       cursor = replayed.cursor;
       activity = replayed.events;
+      if (typedLoad.error) {
+        const denied = typedLoad.error.status === 401 || typedLoad.error.status === 403;
+        typed = { state: denied ? 'denied' : 'error', activities: [], error: typedLoad.error.message };
+      } else if (!typedLoad.available) {
+        typed = { state: 'unsupported', activities: [] };
+      } else {
+        typed = { state: 'ready', activities: typedLoad.activities, freshness: typedLoad.freshness, historyGap: typedLoad.historyGap, truncated: typedLoad.truncated };
+      }
       $('activity-notice').hidden = !replayed.truncated;
       if (replayed.truncated) $('activity-notice').textContent = 'This run has more than 50,000 organization events since it started. The timeline shows the replayed portion and continues with live events.';
       renderRun(detail);
+      renderTyped();
       if (projection.freshness === 'stale') setStream('stale');
       else if (streamState !== 'offline') setStream('reconnecting');
       closeStream = await api.follow(organization, cursor, {
@@ -223,6 +273,11 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
           if (detailRunId(entry) === selected?.runId) {
             activity = orderedActivity([...activity, entry]);
             renderActivity();
+            const typedEntry = activityEntryFromEvent(entry.cursor, entry.event);
+            if (typedEntry && typed.state === 'ready') {
+              typed = { ...typed, activities: [...typed.activities, typedEntry] };
+              renderTyped();
+            }
           }
           if (entry.event?.eventType?.startsWith('mission.run.') || entry.event?.eventType?.startsWith('approval.')) {
             void refresh({ keepSelection: true, quiet: true });
