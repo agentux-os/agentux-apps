@@ -8,8 +8,9 @@ const typedActivity = await readFile(new URL('../apps/command/activity.js', impo
 const schedules = await readFile(new URL('../apps/command/schedules.js', import.meta.url), 'utf8');
 const scheduleWorkspace = await readFile(new URL('../apps/command/schedule-workspace.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../apps/command/styles.css', import.meta.url), 'utf8');
+const catalog = await readFile(new URL('../apps/command/catalog.js', import.meta.url), 'utf8');
 
-for (const marker of ['node-rows', 'batch', 'prefs-editor', 'token-form', 'enrollments', 'metric-limits', 'mission-view', 'mission-activity', 'mission-approvals', 'agent-activity', 'schedule-view', 'schedule-dialog', 'data-view="schedules"']) {
+for (const marker of ['node-rows', 'batch', 'prefs-editor', 'token-form', 'enrollments', 'metric-limits', 'mission-view', 'mission-activity', 'mission-approvals', 'agent-activity', 'schedule-view', 'schedule-dialog', 'data-view="schedules"', 'catalog-view', 'catalog-rows', 'catalog-rollback', 'data-view="catalog"']) {
   if (!html.includes(marker)) throw new Error(`missing Command console surface: ${marker}`);
 }
 for (const marker of ['commandMany', 'issueTokens', 'limits.clear', 'harness.test', 'preferences.set', 'request.resolve', 'run.cancel', 'escape(', 'mountMissionWorkspace', 'mountScheduleWorkspace', 'openRun']) {
@@ -31,6 +32,10 @@ await import('../apps/command/api.test.mjs');
 await import('../apps/command/mission.test.mjs');
 await import('../apps/command/activity.test.mjs');
 await import('../apps/command/schedules.test.mjs');
+for (const marker of ['catalogRows', 'rollbackChoices', 'organization.publish', 'esc(']) {
+  if (!catalog.includes(marker)) throw new Error(`missing catalog behavior: ${marker}`);
+}
+await import('../apps/command/catalog.test.mjs');
 await (await import('./shared-schedules.mjs')).checkSharedSchedules();
 const { shipped, version } = await import('./bundle.mjs');
 if (shipped('apps/command').some((f) => f.endsWith('.test.mjs'))) throw new Error('the console bundle would ship tests');

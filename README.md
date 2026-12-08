@@ -98,6 +98,25 @@ through node policy and human approval gates. Its logic is
 Office's Schedules page uses too (each app ships a copy;
 `scripts/shared-schedules.mjs` fails the checks if they differ).
 
+### Catalog
+
+**Catalog** shows the organization's tool catalog from Command
+(`/v1/organizations/<org>/catalog`): the `catalog` section of a published
+definition (MCP servers, skills, instructions, node policy and permission
+defaults). It says which version is in force, when and by whom it was
+assigned, and whether it came from a rollback, with a summary such as "2 of 3
+node(s) applied v4 · 1 waiting". Each node of the organization has a row
+with its status (applied, sending, waiting for someone at the node, refused,
+failed with the node's error code, unreachable, or not taking catalogs),
+the version and revision it holds, and every rule where its own stricter
+policy won over the organization's. Nodes with problems come first.
+
+Operators with `organization.publish` can roll back to an earlier published
+version; nodes get it as a new revision, and a version Command refuses (the
+catalog in force, or one without a catalog) is reported in the activity
+log. With only `organization.read` the view is read-only. Its logic is
+`apps/command/catalog.js`.
+
 ## Releases and CI, per app
 
 Each app has its own version (`apps/<app>/VERSION`), CI and release:

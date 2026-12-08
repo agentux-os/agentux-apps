@@ -1,6 +1,7 @@
 import { agentsOf, commandMany, createCommandApi, createFixtureApi, limitsOf, nodeState, summarize } from './api.js';
 import { mountMissionWorkspace } from './mission-workspace.js';
 import { mountScheduleWorkspace } from './schedule-workspace.js';
+import { mountCatalog } from './catalog.js';
 
 const $ = (id) => document.getElementById(id);
 const config = globalThis.AGENTUX_COMMAND_CONFIG || {};
@@ -11,6 +12,7 @@ let nodes = [];
 let operatorGrants = {};
 let missionWorkspace;
 let scheduleWorkspace;
+let catalog;
 
 function setOperator(operator) {
   const signedIn = Boolean(operator);
@@ -22,6 +24,7 @@ function setOperator(operator) {
   operatorGrants = Object.fromEntries(Object.entries(operator?.organizations || {}).map(([organization, grants]) => [organization, Array.isArray(grants) ? grants : []]));
   missionWorkspace?.updateAccess();
   scheduleWorkspace?.updateAccess();
+  catalog?.updateAccess();
   if (!signedIn && api.mode === 'command') {
     $('auth-message').textContent = config.signIn
       ? 'Sign in with your Command account to view and operate your organization.'
@@ -32,7 +35,8 @@ function setOperator(operator) {
 const VIEWS = {
   fleet: ['fleet-view', 'Fleet <span>· nodes and their agents</span>'],
   missions: ['mission-view', 'Missions <span>· remote runs across enrolled nodes</span>'],
-  schedules: ['schedule-view', 'Schedules <span>· missions Command starts on a timetable</span>']
+  schedules: ['schedule-view', 'Schedules <span>· missions Command starts on a timetable</span>'],
+  catalog: ['catalog-view', 'Catalog <span>· the organization\'s tools and policies</span>']
 };
 
 function switchView(view) {
@@ -42,6 +46,7 @@ function switchView(view) {
   $('console-title').innerHTML = VIEWS[view][1];
   if (view === 'missions') void missionWorkspace.refresh();
   if (view === 'schedules') void scheduleWorkspace.refresh();
+  if (view === 'catalog') void catalog.refresh();
 }
 
 missionWorkspace = mountMissionWorkspace({
@@ -65,11 +70,14 @@ scheduleWorkspace = mountScheduleWorkspace({
     $('mission-view').hidden = false;
     $('fleet-view').hidden = true;
     $('schedule-view').hidden = true;
+    $('catalog-view').hidden = true;
     document.querySelectorAll('.nav-tab').forEach((button) => button.setAttribute('aria-current', button.dataset.view === 'missions' ? 'page' : 'false'));
     $('console-title').innerHTML = VIEWS.missions[1];
     void missionWorkspace.openRun(organizationId, runId).then(() => $('run-title')?.focus());
   }
 });
+
+catalog = mountCatalog({ api, config, getNodes: () => nodes, getGrants: () => operatorGrants, log: (message) => log(message) });
 
 document.querySelector('.console-nav').addEventListener('click', (event) => {
   const button = event.target.closest('[data-view]');
@@ -172,6 +180,7 @@ async function refresh() {
     nodes = list;
     missionWorkspace.updateAccess();
     scheduleWorkspace.updateAccess();
+    catalog.updateAccess();
     $('instance').textContent = `Command server ${instance.instanceId}${api.mode === 'fixture' ? ' · demo data' : ''}`;
     $('connection-status').textContent = api.mode === 'fixture' ? 'fixture' : 'connected';
     renderEnrollments(enrolled);
