@@ -24,6 +24,15 @@ const value = (v) => (v === undefined || v === null || v === '' ? null : Array.i
  * [[label, value]], links: [{ kind, id, label }], notes }`. Fields the
  * projection does not have are left out, not guessed.
  */
+/** Where an approval was decided (AgentUX Command's `decidedThrough`):
+ * Office, the console or the API, or a notification channel's link. */
+export function decidedThrough(channel) {
+  if (!channel || typeof channel !== 'object' || !channel.kind) return null;
+  if (channel.kind === 'command') return 'AgentUX Command (Office, console or API)';
+  const kind = { slack: 'Slack', teams: 'Microsoft Teams', email: 'e-mail', webhook: 'webhook' }[channel.kind] || String(channel.kind);
+  return channel.id ? `${kind} link (channel ${channel.id})` : `${kind} link`;
+}
+
 export function detailOf(projection, kind, id) {
   const p = projection || {};
   const links = [];
@@ -100,6 +109,7 @@ export function detailOf(projection, kind, id) {
       if (!approval) { found = false; break; }
       title = approval.title || approval.action || id;
       add('Status', approval.status);
+      add('Decided through', decidedThrough(approval.decidedThrough));
       add('Policy', approval.policy);
       add('Gate', approval.gateId);
       add('Required permissions', approval.requiredPermissions);
