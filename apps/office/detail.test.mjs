@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCommandApi } from './api.js';
-import { correlated, detailOf, href, parseRoute, relatedTo } from './detail.js';
+import { correlated, decidedThrough, detailOf, href, parseRoute, relatedTo } from './detail.js';
 
 const projection = {
   organizationId: 'acme', freshness: 'fresh',
@@ -44,6 +44,7 @@ test('a populated drill-down: what the projection knows, and nothing made up', (
   assert.match(detailOf(projection, 'node', 'node-b').notes[0], /offline/);
   const approval = detailOf(projection, 'approval', 'run-1-review-1');
   assert.deepEqual(approval.links, [{ kind: 'run', id: 'run-1', label: 'run-1' }]);
+  assert.ok(!approval.fields.some(([k]) => k === 'Decided through'), 'undecided: no channel is shown');
   const event = detailOf(projection, 'event', 'e3');
   assert.deepEqual(event.links.map((l) => l.kind), ['run', 'node']);
 });
@@ -86,4 +87,15 @@ test('the log is read page by page, at most 5,000 events', async () => {
   assert.equal((await many.events()).truncated, true);
   const denied = createCommandApi({ organizationId: 'acme', fetchImpl: async () => new Response('{"error":"organization.read capability required"}', { status: 403 }) });
   assert.deepEqual([(await denied.events()).ok, (await denied.events()).status], [false, 'denied']);
+});
+
+test('an approval says where it was decided', () => {
+  const decided = { ...projection, approvals: [{ ...projection.approvals[0], status: 'approved', decidedThrough: { kind: 'slack', id: 'ops-slack' } }] };
+  const fields = detailOf(decided, 'approval', 'run-1-review-1').fields;
+  assert.deepEqual(fields.find(([k]) => k === 'Decided through'), ['Decided through', 'Slack link (channel ops-slack)']);
+  assert.equal(decidedThrough({ kind: 'command' }), 'AgentUX Command (Office, console or API)');
+  assert.equal(decidedThrough({ kind: 'teams' }), 'Microsoft Teams link');
+  assert.equal(decidedThrough({ kind: 'email', id: 'leads' }), 'e-mail link (channel leads)');
+  assert.equal(decidedThrough(null), null);
+  assert.equal(decidedThrough('slack'), null);
 });
