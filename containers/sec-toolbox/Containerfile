@@ -1,0 +1,33 @@
+# AgentUX Security Toolbox: ghcr.io/agentux-os/agentux-sec-toolbox:<version>.
+# Opt-in defensive assessment & PQC verification toolbox; not included in the
+# base AgentUX OS image.
+#
+#   podman build -t agentux-sec-toolbox -f containers/sec-toolbox/Containerfile .
+#   podman run --rm -it --read-only --cap-drop=ALL --security-opt=no-new-privileges agentux-sec-toolbox
+
+FROM registry.fedoraproject.org/fedora:44
+
+LABEL org.opencontainers.image.title="agentux-sec-toolbox" \
+      org.opencontainers.image.description="Opt-in defensive security assessment and Post-Quantum Cryptography (PQC) verification toolbox for AgentUX Sonar" \
+      org.opencontainers.image.source="https://github.com/agentux-os/agentux-apps"
+
+RUN dnf -y install --setopt=install_weak_deps=False \
+        openssl \
+        nmap \
+        bind-utils \
+        jq \
+        git \
+        ca-certificates \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf /var/cache/libdnf5 \
+    && groupadd --gid 10001 sonar \
+    && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/sonar --shell /bin/bash sonar \
+    && mkdir -p /workspace \
+    && chown 10001:10001 /workspace
+
+WORKDIR /workspace
+USER 10001
+ENV HOME=/home/sonar \
+    PATH="/usr/local/bin:/usr/bin:/bin"
+
+CMD ["/bin/bash"]

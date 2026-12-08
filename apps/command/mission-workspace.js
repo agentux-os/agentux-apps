@@ -1,5 +1,6 @@
 import { createMissionApi, orderedActivity, activityForEvent, runConnectionState, replayRunActivity, loadRunActivity, canDecideApproval, canCancelRun } from './mission.js';
-import { activityEntryFromEvent, buildActivityTree, renderActivityTree } from './activity.js';
+import { activityEntryFromEvent, buildActivityTree, orderedActivityEntries, renderActivityTree } from './activity.js';
+import { buildSonarModel, renderSonarView } from './sonar.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -26,6 +27,47 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
   let approvalKeys = new Map();
   let runFilter = '';
   let shownLimit = 100;
+  let activityView = 'tree';
+  let sonarTimer = null;
+  let sonar = { playing: false, speed: 10, playheadIndex: null, followLive: true, selectedTaskId: '', selectedSector: '', tab: 'highlights' };
+
+  function stopSonarPlayback() {
+    if (sonarTimer !== null) {
+      clearInterval(sonarTimer);
+      sonarTimer = null;
+    }
+    sonar.playing = false;
+  }
+
+  function sonarCursors() {
+    return [...new Set(orderedActivityEntries(typed.activities).map((entry) => entry.cursor))];
+  }
+
+  function startSonarPlayback() {
+    stopSonarPlayback();
+    const cursors = sonarCursors();
+    if (!cursors.length) return;
+    if (sonar.playheadIndex === null || sonar.playheadIndex >= cursors.length - 1) {
+      sonar.playheadIndex = 0;
+    }
+    sonar.followLive = false;
+    sonar.playing = true;
+    const intervalMs = Math.max(40, Math.round(600 / (sonar.speed || 10)));
+    sonarTimer = setInterval(() => {
+      const latest = sonarCursors();
+      if (!latest.length || sonar.playheadIndex >= latest.length - 1) {
+        stopSonarPlayback();
+        renderTyped();
+        return;
+      }
+      sonar.playheadIndex += 1;
+      if (sonar.playheadIndex >= latest.length - 1) {
+        stopSonarPlayback();
+      }
+      renderTyped();
+    }, intervalMs);
+    renderTyped();
+  }
 
   const orgId = () => $('mission-org').value;
   const capabilities = (org, capability) => (getGrants()[org] || getGrants()['*'] || []).includes(capability);
@@ -77,15 +119,28 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     $('mission-artifacts').innerHTML = '<p class="subtle">Select a run to see its results.</p>';
     $('mission-node').innerHTML = '<p class="subtle">Node information appears with a selected run.</p>';
     typed = { state: 'idle', activities: [] };
+    stopSonarPlayback();
+    sonar = { playing: false, speed: 10, playheadIndex: null, followLive: true, selectedTaskId: '', selectedSector: '', tab: 'highlights' };
     renderTyped(message);
   }
 
   const FRESHNESS = { fresh: 'node reporting', degraded: 'node reporting intermittently', stale: 'node not reporting: this may be out of date', unknown: 'node presence unknown' };
 
-  /** The typed task and delegation tree, or why there is none. */
+  /** The typed task and delegation tree or Sonar view, or why there is none. */
   function renderTyped(idleMessage = 'Select a run to load its agent activity.') {
     const tree = buildActivityTree(typed.activities);
-    const empty = (text) => { $('agent-activity').replaceChildren(); $('agent-activity-empty').hidden = false; $('agent-activity-empty').textContent = text; };
+    const panel = $('agent-activity');
+    const sonarPanel = $('agent-sonar');
+    for (const btn of document.querySelectorAll('#activity-view-toggle [data-activity-view]')) {
+      btn.setAttribute('aria-selected', btn.dataset.activityView === activityView ? 'true' : 'false');
+    }
+    const empty = (text) => {
+      panel.replaceChildren();
+      panel.hidden = true;
+      if (sonarPanel) { sonarPanel.replaceChildren(); sonarPanel.hidden = true; }
+      $('agent-activity-empty').hidden = false;
+      $('agent-activity-empty').textContent = text;
+    };
     const notices = [];
     if (typed.historyGap) notices.push(`The node's history before sequence ${typed.historyGap.throughSequence} could not be verified, so activity from that period may be missing.`);
     if (typed.truncated) notices.push('This run has more typed activity than one load returns. The tree shows the loaded part and continues with live events.');
@@ -100,13 +155,32 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     if (typed.state === 'error') return empty(`Agent activity is unavailable: ${typed.error}. The run timeline below still shows what Command recorded.`);
     if (typed.state === 'unsupported') return empty('This Command does not serve typed agent activity. The run timeline below shows what it recorded.');
     if (!tree.count) return empty('No typed agent activity has been reported for this run. Nodes that do not send execution.activity.v1 report only the run timeline below.');
-    // A live event redraws the tree: keep what the operator collapsed and
-    // where the keyboard focus was.
-    const panel = $('agent-activity');
-    const collapsed = new Set([...panel.querySelectorAll('details[data-task]:not([open])')].map((d) => d.dataset.task));
-    const focused = panel.contains(document.activeElement) ? document.activeElement.closest('details[data-task]')?.dataset.task : null;
     $('agent-activity-empty').hidden = true;
     $('agent-activity-empty').textContent = '';
+
+    if (activityView === 'sonar' && sonarPanel) {
+      panel.hidden = true;
+      sonarPanel.hidden = false;
+      const cursors = sonarCursors();
+      if (sonar.followLive || sonar.playheadIndex === null || sonar.playheadIndex >= cursors.length) {
+        sonar.playheadIndex = Math.max(0, cursors.length - 1);
+      }
+      const playheadCursor = cursors.length ? cursors[sonar.playheadIndex] : Infinity;
+      const model = buildSonarModel(typed.activities, {
+        playheadCursor,
+        selectedTaskId: sonar.selectedTaskId,
+        selectedSector: sonar.selectedSector
+      });
+      sonarPanel.innerHTML = renderSonarView(model, sonar);
+      return;
+    }
+
+    if (sonarPanel) { sonarPanel.hidden = true; sonarPanel.replaceChildren(); }
+    panel.hidden = false;
+    // A live event redraws the tree: keep what the operator collapsed and
+    // where the keyboard focus was.
+    const collapsed = new Set([...panel.querySelectorAll('details[data-task]:not([open])')].map((d) => d.dataset.task));
+    const focused = panel.contains(document.activeElement) ? document.activeElement.closest('details[data-task]')?.dataset.task : null;
     panel.innerHTML = renderActivityTree(tree);
     for (const details of panel.querySelectorAll('details[data-task]')) {
       if (collapsed.has(details.dataset.task)) details.open = false;
@@ -393,6 +467,79 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     if (button) onOpenNode(button.dataset.nodeDrill);
   });
   $('run-cancel').addEventListener('click', () => void cancelRun());
+  $('activity-view-toggle')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-activity-view]');
+    if (!button) return;
+    const next = button.dataset.activityView;
+    if (next !== 'tree' && next !== 'sonar') return;
+    activityView = next;
+    if (next === 'tree') stopSonarPlayback();
+    renderTyped();
+  });
+  $('agent-sonar')?.addEventListener('click', (event) => {
+    const actionBtn = event.target.closest('[data-sonar-action]');
+    if (actionBtn) {
+      const action = actionBtn.dataset.sonarAction;
+      if (action === 'toggle-play') {
+        if (sonar.playing) { stopSonarPlayback(); renderTyped(); }
+        else startSonarPlayback();
+      } else if (action === 'live') {
+        stopSonarPlayback();
+        sonar.followLive = true;
+        const cursors = sonarCursors();
+        sonar.playheadIndex = Math.max(0, cursors.length - 1);
+        renderTyped();
+      } else if (action === 'clear-sector') {
+        sonar.selectedSector = '';
+        renderTyped();
+      }
+      return;
+    }
+    const speedBtn = event.target.closest('[data-sonar-speed]');
+    if (speedBtn) {
+      sonar.speed = Number(speedBtn.dataset.sonarSpeed) || 10;
+      sonar.followLive = false;
+      if (sonar.playing) startSonarPlayback();
+      else renderTyped();
+      return;
+    }
+    const tabBtn = event.target.closest('[data-sonar-tab]');
+    if (tabBtn) {
+      sonar.tab = tabBtn.dataset.sonarTab;
+      renderTyped();
+      return;
+    }
+    const sectorEl = event.target.closest('[data-sonar-sector]');
+    if (sectorEl) {
+      const id = sectorEl.dataset.sonarSector;
+      sonar.selectedSector = sonar.selectedSector === id ? '' : id;
+      renderTyped();
+      return;
+    }
+    const nodeEl = event.target.closest('[data-sonar-node], [data-sonar-card]');
+    if (nodeEl) {
+      const id = nodeEl.dataset.sonarNode ?? nodeEl.dataset.sonarCard;
+      sonar.selectedTaskId = sonar.selectedTaskId === id ? '' : id;
+      renderTyped();
+    }
+  });
+  $('agent-sonar')?.addEventListener('input', (event) => {
+    const scrubber = event.target.closest('[data-sonar-scrubber]');
+    if (!scrubber) return;
+    stopSonarPlayback();
+    sonar.followLive = false;
+    sonar.playheadIndex = Number(scrubber.value) || 0;
+    renderTyped();
+  });
+  $('agent-sonar')?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const nodeEl = event.target.closest('[data-sonar-node]');
+    if (!nodeEl) return;
+    event.preventDefault();
+    const id = nodeEl.dataset.sonarNode;
+    sonar.selectedTaskId = sonar.selectedTaskId === id ? '' : id;
+    renderTyped();
+  });
   window.addEventListener('online', () => { if (orgId()) void refresh({ keepSelection: true, quiet: true }); });
   window.addEventListener('offline', () => setStream('offline'));
 

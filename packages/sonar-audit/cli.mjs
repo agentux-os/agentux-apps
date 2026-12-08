@@ -1,0 +1,49 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { scanDirectory } from './scanner.mjs';
+import { buildSarifReport, computeScores, renderExecutiveReport } from './report.mjs';
+
+function parseArgs(argv) {
+  const opts = { targetDir: '', outDir: './sonar-report', mode: 'both', org: 'Target Environment' };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--out' && argv[i + 1]) { opts.outDir = argv[++i]; continue; }
+    if (arg === '--mode' && argv[i + 1]) { opts.mode = argv[++i]; continue; }
+    if (arg === '--org' && argv[i + 1]) { opts.org = argv[++i]; continue; }
+    if (arg === '-h' || arg === '--help') {
+      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name]');
+      process.exit(0);
+    }
+    if (!arg.startsWith('-') && !opts.targetDir) opts.targetDir = arg;
+  }
+  return opts;
+}
+
+const opts = parseArgs(process.argv.slice(2));
+if (!opts.targetDir) {
+  console.error('Error: <targetDir> is required.');
+  process.exit(2);
+}
+
+const targetPath = resolve(opts.targetDir);
+const outPath = resolve(opts.outDir);
+
+const scan = await scanDirectory(targetPath);
+const scores = computeScores(scan.findings);
+
+await mkdir(outPath, { recursive: true });
+await writeFile(join(outPath, 'findings.v1.json'), JSON.stringify(scan.findings, null, 2));
+await writeFile(join(outPath, 'cbom.json'), JSON.stringify(scan.cbom, null, 2));
+await writeFile(join(outPath, 'activity.v1.json'), JSON.stringify(scan.activities, null, 2));
+await writeFile(join(outPath, 'report.sarif.json'), JSON.stringify(buildSarifReport(scan), null, 2));
+
+if (opts.mode === 'teaser' || opts.mode === 'both') {
+  await writeFile(join(outPath, 'report-teaser.html'), renderExecutiveReport(scan, { mode: 'teaser', organization: opts.org }));
+}
+if (opts.mode === 'full' || opts.mode === 'both') {
+  await writeFile(join(outPath, 'report-full.html'), renderExecutiveReport(scan, { mode: 'full', organization: opts.org }));
+}
+
+console.log(`AgentUX Sonar scanned ${scan.scannedFiles} files -> ${scan.findings.length} findings`);
+console.log(`Posture Score: ${scores.postureScore}/100 | PQC Readiness: ${scores.pqcReadinessScore}/100 | HNDL P0: ${scores.hndlCounts.p0}`);
+console.log(`Artifacts written to ${outPath}`);

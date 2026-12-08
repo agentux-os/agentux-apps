@@ -19,7 +19,7 @@ function setOperator(operator) {
   const signedIn = Boolean(operator);
   $('operator-name').textContent = signedIn ? `Signed in as ${operator.subject}` : '';
   $('sign-in').hidden = signedIn || api.mode !== 'command' || !config.signIn;
-  $('sign-out').hidden = !signedIn;
+  $('sign-out').hidden = !signedIn || api.mode !== 'command';
   $('auth-required').hidden = signedIn || api.mode !== 'command';
   $('console-content').hidden = api.mode === 'command' && !signedIn;
   operatorGrants = Object.fromEntries(Object.entries(operator?.organizations || {}).map(([organization, grants]) => [organization, Array.isArray(grants) ? grants : []]));
@@ -180,7 +180,7 @@ async function refresh() {
         throw error;
       }
     } else {
-      setOperator(null);
+      setOperator({ subject: 'demo-operator', organizations: { acme: ['organization.read', 'approval.decide', 'node.command'] } });
     }
     const [instance, list, enrolled] = await Promise.all([api.instance(), api.nodes(), api.enrollments().catch(() => [])]);
     nodes = list;
