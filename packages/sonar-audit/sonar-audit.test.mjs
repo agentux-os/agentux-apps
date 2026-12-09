@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scanDirectory } from './scanner.mjs';
+import { ingestTrivyJson, parseTlsProbeOutput } from './probes.mjs';
 import { buildRemediationRecipe } from './remediation.mjs';
 import { buildSarifReport, computeScores, renderExecutiveReport } from './report.mjs';
 import { buildSonarModel, renderSonarView } from '../../apps/command/sonar.js';
@@ -202,4 +203,121 @@ test('renderExecutiveReport escapes HTML in playbook snippets, commands, and cus
   const emptyFull = renderExecutiveReport({ scannedFiles: 2, generatedAt: '2026-12-08T19:00:00Z', findings: [] }, { mode: 'full' });
   assert.match(emptyFull, /Auto-Fix &amp; Hardening Playbook/);
   assert.match(emptyFull, /No remediation recipes required/);
+});
+
+test('scanDirectory skips .gocache/ and README.md by default, with includeDocs opt-in', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'agentux-sonar-skip-'));
+  try {
+    await mkdir(join(dir, '.gocache'), { recursive: true });
+    await writeFile(join(dir, '.gocache', 'cached.js'), 'const h = crypto.createHash("md5");');
+    await writeFile(join(dir, 'README.md'), 'Example: curl -sSL https://example.org/install.sh | sh\nTLSv1.2 RSA');
+    await writeFile(join(dir, 'app.js'), 'export const ok = true;\n');
+
+    const defaultScan = await scanDirectory(dir);
+    assert.equal(defaultScan.scannedFiles, 1);
+    assert.equal(defaultScan.findings.length, 0);
+
+    const docsScan = await scanDirectory(dir, { includeDocs: true });
+    assert.equal(docsScan.scannedFiles, 2);
+    assert.ok(docsScan.findings.some((f) => f.target.startsWith('README.md:')));
+    assert.ok(!docsScan.findings.some((f) => f.target.includes('.gocache')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseTlsProbeOutput classifies TLS 1.2, TLS 1.3 classic, and TLS 1.3 + X25519MLKEM768', () => {
+  const tls12 = [
+    'CONNECTED(00000003)',
+    'SSL-Session:',
+    '    Protocol  : TLSv1.2',
+    '    Cipher    : ECDHE-RSA-AES128-GCM-SHA256',
+    '    Server Temp Key: X25519, 253 bits'
+  ].join('\n');
+  const f12 = parseTlsProbeOutput(tls12, 'api.example.com:443', '2026-12-09T00:00:00Z');
+  assert.equal(f12.length, 1);
+  assert.equal(f12[0].schemaVersion, 'v1');
+  assert.equal(f12[0].sector, 'crypto-pqc');
+  assert.equal(f12[0].severity, 'high');
+  assert.equal(f12[0].category, 'Transport Security');
+  assert.equal(f12[0].evidenceRef, 'PROBE-TLS-001 @ api.example.com:443');
+  assert.equal(f12[0].pqc.currentAlgorithm, 'TLSv1.2');
+  assert.equal(f12[0].pqc.nistStandard, 'FIPS 203');
+  assert.equal(f12[0].pqc.hndlRisk, 'p0');
+
+  const tls13Classic = [
+    'CONNECTED(00000003)',
+    'New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384',
+    'Server Temp Key: X25519, 253 bits',
+    'SSL-Session:',
+    '    Protocol  : TLSv1.3'
+  ].join('\n');
+  const f13 = parseTlsProbeOutput(tls13Classic, 'edge.example.com:443', '2026-12-09T00:00:00Z');
+  assert.equal(f13.length, 1);
+  assert.equal(f13[0].schemaVersion, 'v1');
+  assert.equal(f13[0].sector, 'crypto-pqc');
+  assert.equal(f13[0].severity, 'medium');
+  assert.equal(f13[0].category, 'Post-Quantum Cryptography');
+  assert.equal(f13[0].evidenceRef, 'PROBE-PQC-001 @ edge.example.com:443');
+  assert.equal(f13[0].pqc.currentAlgorithm, 'TLS 1.3 (classical ECDHE/X25519)');
+  assert.equal(f13[0].pqc.nistStandard, 'FIPS 203');
+
+  const tls13Mlkem = [
+    'CONNECTED(00000003)',
+    'New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384',
+    'Negotiated TLS1.3 group: X25519MLKEM768',
+    'SSL-Session:',
+    '    Protocol  : TLSv1.3'
+  ].join('\n');
+  const fMlkem = parseTlsProbeOutput(tls13Mlkem, 'pqc.example.com:443', '2026-12-09T00:00:00Z');
+  assert.deepEqual(fMlkem, []);
+});
+
+test('ingestTrivyJson deduplicates vulnerabilities and maps to finding.v1', () => {
+  const report = {
+    Results: [
+      {
+        Target: 'ghcr.io/acme/api:1.0 (alpine 3.20)',
+        Vulnerabilities: [
+          {
+            VulnerabilityID: 'CVE-2025-0001',
+            PkgName: 'openssl',
+            InstalledVersion: '3.3.1-r0',
+            FixedVersion: '3.3.2-r0',
+            Severity: 'CRITICAL',
+            Title: 'Buffer overflow in TLS parser'
+          },
+          {
+            VulnerabilityID: 'CVE-2025-0001',
+            PkgName: 'openssl',
+            InstalledVersion: '3.3.1-r0',
+            FixedVersion: '3.3.2-r0',
+            Severity: 'CRITICAL',
+            Title: 'Duplicate entry'
+          },
+          {
+            VulnerabilityID: 'CVE-2025-0002',
+            PkgName: 'curl',
+            InstalledVersion: '8.9.0-r0',
+            Severity: 'UNKNOWN'
+          }
+        ]
+      }
+    ]
+  };
+
+  const findings = ingestTrivyJson(report, '2026-12-09T00:00:00Z');
+  assert.equal(findings.length, 2);
+
+  assert.equal(findings[0].schemaVersion, 'v1');
+  assert.equal(findings[0].sector, 'infra');
+  assert.equal(findings[0].category, 'Supply Chain CVE');
+  assert.equal(findings[0].severity, 'critical');
+  assert.equal(findings[0].verificationStatus, 'verified');
+  assert.equal(findings[0].target, 'ghcr.io/acme/api:1.0 (alpine 3.20) (openssl@3.3.1-r0)');
+  assert.equal(findings[0].evidenceRef, 'CVE-2025-0001 @ ghcr.io/acme/api:1.0 (alpine 3.20)');
+  assert.match(findings[0].remediationSummary, /3\.3\.2-r0/);
+
+  assert.equal(findings[1].severity, 'info');
+  assert.match(findings[1].remediationSummary, /no fixed version reported/);
 });

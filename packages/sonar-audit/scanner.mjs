@@ -5,8 +5,9 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, extname, join, relative } from 'node:path';
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'target', '.worktrees', '.next', 'build', 'coverage']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'target', '.worktrees', '.next', 'build', 'coverage', '.gocache', '.gopath', '.cargo', '.astro', '.venv', '__pycache__', 'vendor']);
 const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.woff', '.woff2', '.ttf', '.zip', '.tar', '.gz', '.exe', '.so', '.dylib', '.bin', '.lock']);
+const DOC_EXTS = new Set(['.md', '.mdx', '.txt', '.rst']);
 
 const SECTORS = [
   { id: 't-code', sector: 'code', name: 'Code & Secrets Audit', roleId: 'code-auditor', agentId: 'sonar-code' },
@@ -166,7 +167,7 @@ const RULES = [
   }
 ];
 
-async function collectFiles(rootDir, currentDir, maxFiles, out) {
+async function collectFiles(rootDir, currentDir, maxFiles, out, includeDocs = false) {
   if (out.length >= maxFiles) return;
   const entries = await readdir(currentDir, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -176,10 +177,11 @@ async function collectFiles(rootDir, currentDir, maxFiles, out) {
     const full = join(currentDir, entry.name);
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name)) continue;
-      await collectFiles(rootDir, full, maxFiles, out);
+      await collectFiles(rootDir, full, maxFiles, out, includeDocs);
     } else if (entry.isFile()) {
       const ext = extname(entry.name).toLowerCase();
       if (BINARY_EXTS.has(ext)) continue;
+      if (!includeDocs && DOC_EXTS.has(ext)) continue;
       out.push(full);
     }
   }
@@ -189,7 +191,7 @@ function sha256(text) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-function buildCbom(findings, generatedAt) {
+export function buildCbom(findings, generatedAt) {
   const pqcFindings = findings.filter((f) => f.sector === 'crypto-pqc');
   const components = pqcFindings.map((f) => ({
     type: 'cryptographic-asset',
@@ -220,7 +222,7 @@ function buildCbom(findings, generatedAt) {
   };
 }
 
-function buildActivities(findings, generatedAt) {
+export function buildActivities(findings, generatedAt) {
   const missionId = 'sonar-audit';
   const runId = `sonar-${generatedAt.replace(/[^0-9]/g, '').slice(0, 14)}`;
   const entries = [];
@@ -318,9 +320,9 @@ function buildActivities(findings, generatedAt) {
 }
 
 /** Walk `targetDir` read-only and emit finding.v1 records, CBOM, and Sonar activity stream. */
-export async function scanDirectory(targetDir, { maxFileBytes = 524288, maxFiles = 2000 } = {}) {
+export async function scanDirectory(targetDir, { maxFileBytes = 524288, maxFiles = 2000, includeDocs = false } = {}) {
   const files = [];
-  await collectFiles(targetDir, targetDir, maxFiles, files);
+  await collectFiles(targetDir, targetDir, maxFiles, files, includeDocs);
   const generatedAt = new Date().toISOString();
   const findings = [];
   const seen = new Set();
