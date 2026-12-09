@@ -80,7 +80,7 @@
         <form id="token-form" class="token-form">
           <label>Organization <input name="organizationId" required value="acme" /></label>
           <label>How many <input name="count" type="number" min="1" max="500" value="1" /></label>
-          <label>Node name <input name="nodeName" placeholder="optional, for one node" /></label>
+          <label>Node name <input name="targetNodeName" placeholder="optional, for one node" /></label>
           <label>Valid for (hours) <input name="ttlHours" type="number" min="1" max="720" value="24" /></label>
           <label><input name="requireApproval" type="checkbox" /> Approve each node before it reports</label>
           <label>Provision files <select name="profile"><option value="">no</option><option value="node">Agent Node</option><option value="workstation">Workstation</option><option value="complete">Complete</option></select></label>
@@ -122,10 +122,44 @@
       </section>
       <section id="mission-view" hidden aria-labelledby="mission-heading">
         <section class="panel mission-head">
-          <div class="panel-heading"><div><p class="eyebrow">REMOTE OPERATIONS</p><h2 id="mission-heading">Mission workspace</h2></div><button id="mission-refresh" type="button">Refresh missions</button></div>
+          <div class="panel-heading"><div><p class="eyebrow">REMOTE OPERATIONS</p><h2 id="mission-heading">Mission workspace</h2></div><div class="heading-actions"><button id="intake-open" type="button">New mission…</button> <button id="mission-refresh" type="button">Refresh missions</button></div></div>
           <p class="subtle">Run activity across Command managed nodes. Local desktop activity stays in the AgentUX Desktop cockpit.</p>
           <div class="mission-filters"><label for="mission-org">Organization</label><select id="mission-org" aria-label="Organization"></select><label for="mission-search">Find a run</label><input id="mission-search" type="search" placeholder="Mission, run, node…" /><span id="mission-stream" class="stream-state" role="status" aria-live="polite">Loading</span></div>
           <p id="mission-state" class="mission-state" role="status" aria-live="polite">Loading runs…</p>
+        </section>
+        <section class="panel intake" id="intake" hidden aria-labelledby="intake-title">
+          <div class="panel-heading"><div><p class="eyebrow">NEW MISSION</p><h2 id="intake-title">Start one of your organization's missions</h2></div><button id="intake-close" type="button">Close</button></div>
+          <p class="subtle">Describe what you want done, pick the mission that fits, and check what will happen. Nothing starts until you confirm.</p>
+          <p id="intake-message" class="mission-state" role="status" aria-live="polite" hidden></p>
+          <form id="intake-form" novalidate>
+            <fieldset id="intake-step-goal">
+              <legend><h3 tabindex="-1">1. What do you want done?</h3></legend>
+              <label for="intake-org">Organization</label> <select id="intake-org" aria-label="Organization"></select>
+              <label for="intake-goal">In your own words</label>
+              <textarea id="intake-goal" rows="3" placeholder="For example: customers can't log in with their e-mail since yesterday"></textarea>
+              <p class="subtle">Missions whose names share words with yours come first. Choose the one that fits.</p>
+              <div id="intake-missions" class="intake-missions" role="radiogroup" aria-label="Missions"></div>
+              <p id="intake-none" class="subtle">None fits? An organization editor (organization.edit) can add a mission to the definition.</p>
+              <button type="button" id="intake-to-details">Next</button>
+            </fieldset>
+            <fieldset id="intake-step-details" hidden>
+              <legend><h3 tabindex="-1">2. The details</h3></legend>
+              <label for="intake-prompt">What the agent should do</label>
+              <textarea id="intake-prompt" name="prompt" rows="4" required></textarea>
+              <label for="intake-repository">Repository</label>
+              <input id="intake-repository" name="repository" required placeholder="https://git.example.org/acme/app.git" />
+              <label for="intake-title-input">A short title (optional)</label>
+              <input id="intake-title-input" name="title" />
+              <label for="intake-node">Where it runs</label>
+              <select id="intake-node" name="nodeId"></select>
+              <div><button type="button" id="intake-back-goal">Back</button> <button type="button" id="intake-to-review">Review</button></div>
+            </fieldset>
+            <fieldset id="intake-step-review" hidden>
+              <legend><h3 tabindex="-1">3. Check and start</h3></legend>
+              <div id="intake-review" class="intake-review"></div>
+              <div><button type="button" id="intake-back-details">Change something</button> <button type="submit" id="intake-start">Start the mission</button></div>
+            </fieldset>
+          </form>
         </section>
         <div class="mission-layout">
           <section class="panel run-list-panel" aria-labelledby="runs-heading"><div class="panel-heading"><div><p class="eyebrow">RUNS</p><h2 id="runs-heading">Organization runs</h2></div><span id="run-count" class="subtle"></span></div><div id="mission-runs" class="mission-runs" aria-live="polite"></div><p id="runs-empty" class="empty" hidden>No runs found for this organization.</p><p id="runs-more" class="subtle" hidden></p><button id="run-load-more" type="button" hidden>Show more runs</button></section>

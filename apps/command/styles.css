@@ -174,3 +174,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .catalog-bad .catalog-status { color: var(--red); }
 .catalog-off .catalog-status { color: var(--muted); }
 .catalog-conflicts { margin: 0; padding-left: 16px; }
+
+/* Guided mission intake */
+.intake fieldset { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.intake legend h3 { margin: 0 0 4px; font-size: 15px; }
+.intake textarea, .intake input:not([type=radio]) { width: 100%; box-sizing: border-box; background: #202827; color: #ecf0eb; border: 1px solid #36423e; border-radius: 7px; padding: 8px 10px; font: inherit; }
+.intake fieldset > div button, .intake fieldset > button { margin-left: 0; }
+.intake-missions { display: grid; gap: 6px; }
+.intake-choice { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; color: inherit; font-size: 13px; cursor: pointer; }
+.intake-choice small { display: block; }
+.intake-choice:has(input:checked) { border-color: var(--green); }
+.intake-choice.unavailable { opacity: .6; cursor: not-allowed; }
+.intake-match { color: var(--green); }
+.intake-review h4 { margin: 16px 0 6px; }
+.intake-quote { border-left: 3px solid var(--line); padding-left: 10px; white-space: pre-wrap; }
+.intake-steps, .intake-nodes, .intake-problems { margin: 0; padding-left: 18px; }
+.intake-nodes .ok strong { color: var(--green); }
+.intake-nodes .off { color: var(--muted); }
+.intake-problems { color: var(--red); }
