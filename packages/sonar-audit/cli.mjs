@@ -1,17 +1,27 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { scanDirectory } from './scanner.mjs';
+import { buildActivities, buildCbom, scanDirectory } from './scanner.mjs';
+import { ingestTrivyJson, probeTlsEndpoint } from './probes.mjs';
 import { buildSarifReport, computeScores, renderExecutiveReport } from './report.mjs';
 
 function parseArgs(argv) {
-  const opts = { targetDir: '', outDir: './sonar-report', mode: 'both', org: 'Target Environment' };
+  const opts = {
+    targetDir: '',
+    outDir: './sonar-report',
+    mode: 'both',
+    org: 'Target Environment',
+    tlsTargets: [],
+    trivyFiles: []
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--out' && argv[i + 1]) { opts.outDir = argv[++i]; continue; }
     if (arg === '--mode' && argv[i + 1]) { opts.mode = argv[++i]; continue; }
     if (arg === '--org' && argv[i + 1]) { opts.org = argv[++i]; continue; }
+    if (arg === '--tls-target' && argv[i + 1]) { opts.tlsTargets.push(argv[++i]); continue; }
+    if (arg === '--trivy' && argv[i + 1]) { opts.trivyFiles.push(argv[++i]); continue; }
     if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name]');
+      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name] [--tls-target host:port]... [--trivy path.json]...');
       process.exit(0);
     }
     if (!arg.startsWith('-') && !opts.targetDir) opts.targetDir = arg;
@@ -28,7 +38,27 @@ if (!opts.targetDir) {
 const targetPath = resolve(opts.targetDir);
 const outPath = resolve(opts.outDir);
 
-const scan = await scanDirectory(targetPath);
+const baseScan = await scanDirectory(targetPath);
+const extraFindings = [];
+
+for (const target of opts.tlsTargets) {
+  const tlsFindings = await probeTlsEndpoint(target);
+  extraFindings.push(...tlsFindings);
+}
+
+for (const trivyPath of opts.trivyFiles) {
+  const raw = await readFile(resolve(trivyPath), 'utf8');
+  const trivyReport = JSON.parse(raw);
+  extraFindings.push(...ingestTrivyJson(trivyReport, baseScan.generatedAt));
+}
+
+const allFindings = [...baseScan.findings, ...extraFindings];
+const scan = {
+  ...baseScan,
+  findings: allFindings,
+  cbom: buildCbom(allFindings, baseScan.generatedAt),
+  activities: buildActivities(allFindings, baseScan.generatedAt)
+};
 const scores = computeScores(scan.findings);
 
 await mkdir(outPath, { recursive: true });
