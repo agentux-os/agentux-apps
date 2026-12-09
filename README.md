@@ -74,6 +74,40 @@ run. Command currently returns at most 200 runs per organization and provides
 no pagination parameter for that endpoint; older runs therefore cannot be
 loaded by the current API.
 
+### Starting a mission
+
+**New mission…** in the Missions view guides an operator who is not a
+developer from an outcome to a started run, without a model
+([ADR 0028](https://github.com/agentux-os/agentux/blob/main/docs/adr/0028-guided-mission-intake.md)):
+
+1. **What do you want done?** The operator writes the goal in their own
+   words and picks one of the missions in the organization's newest
+   published definition. Missions are listed by name, area and success
+   criteria, and the ones sharing words with the goal come first. A mission
+   without a workflow is shown but cannot be picked, and the operator is
+   told that an organization editor can add one.
+2. **The details:** what the agent should do (prefilled with the goal), the
+   repository, an optional title, and whether Command chooses the node or
+   the operator names one. These are exactly what Command's
+   `POST /v1/organizations/<org>/runs` takes.
+3. **Check and start:** the proposal in plain words:
+   - each step of the mission's workflow (agent work, approval gates and who
+     decides them, steps only recorded);
+   - each node of the organization, whether it could take the run and why not
+     (offline, command connection closed, draining, missing or signed-out
+     agent), and the node Command would pick, previewed with Command's
+     placement rules;
+   - the access it takes;
+   - what is still missing.
+
+   **Start the mission** is enabled only when nothing is missing. A run no
+   node can take yet may still start, and it waits as Command keeps it.
+
+Nothing is sent before the operator confirms. If Command refuses, the reason
+is explained and nothing is started. A started run opens in the mission
+workspace, where its steps, approvals and activity are followed. Its logic
+is `apps/command/intake.js`.
+
 ### Schedules
 
 **Schedules** lists the organization's mission schedules from Command
