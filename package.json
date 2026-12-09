@@ -8,6 +8,8 @@
     "serve": "node scripts/serve-office.mjs",
     "serve:command": "node scripts/serve-command.mjs",
     "test:browser": "node --test tests/browser.test.mjs",
+    "test:sonar-audit": "node --test packages/sonar-audit/sonar-audit.test.mjs",
+    "audit:sonar": "node packages/sonar-audit/cli.mjs",
     "bundle": "node scripts/bundle.mjs"
   },
   "devDependencies": {

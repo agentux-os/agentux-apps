@@ -160,7 +160,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 600px) { .schedule-facts { grid-template-columns: 1fr; } #schedule-dialog { padding: 14px; } }
 .form-field textarea:focus-visible, .link-button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .heading-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; } .heading-actions button { margin: 0; } #schedule-detail h4 { margin: 20px 0 6px; color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
-
 /* Organization catalog */
 .catalog-facts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 12px 0; }
 .catalog-facts dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
@@ -174,7 +173,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .catalog-bad .catalog-status { color: var(--red); }
 .catalog-off .catalog-status { color: var(--muted); }
 .catalog-conflicts { margin: 0; padding-left: 16px; }
-
 /* Guided mission intake */
 .intake fieldset { border: 0; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
 .intake legend h3 { margin: 0 0 4px; font-size: 15px; }
@@ -192,3 +190,87 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .intake-nodes .ok strong { color: var(--green); }
 .intake-nodes .off { color: var(--muted); }
 .intake-problems { color: var(--red); }
+
+.activity-head-right { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.activity-view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; background: #101316; gap: 2px; }
+.activity-view-toggle button { margin: 0; border: 0; border-radius: 6px; padding: 5px 11px; font-size: 12px; color: var(--muted); background: transparent; }
+.activity-view-toggle button[aria-selected="true"] { color: #101316; background: var(--green); font-weight: 600; }
+
+.agent-sonar { margin-top: 14px; display: grid; gap: 14px; }
+.sonar-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #101316; }
+.sonar-transport { display: flex; align-items: center; gap: 8px; }
+.sonar-play-btn, .sonar-speed-btn { margin: 0; padding: 5px 10px; font-size: 12px; border: 1px solid #36423e; border-radius: 7px; background: #1b2224; color: #ecf0eb; }
+.sonar-play-btn { color: var(--green); min-width: 58px; }
+.sonar-speeds { display: inline-flex; gap: 4px; }
+.sonar-speed-btn[aria-pressed="true"] { border-color: var(--green); color: var(--green); background: #1f2b21; }
+.sonar-scrubber-wrap { position: relative; flex: 1 1 200px; min-width: 140px; display: flex; align-items: center; height: 24px; }
+.sonar-ticks { position: absolute; left: 6px; right: 6px; top: 2px; height: 6px; pointer-events: none; }
+.sonar-tick { position: absolute; width: 2px; height: 6px; transform: translateX(-50%); border-radius: 1px; background: var(--amber); }
+.sonar-tick-error { background: var(--red); }
+.sonar-scrubber { width: 100%; margin: 0; accent-color: var(--green); cursor: pointer; }
+.sonar-telemetry { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: #c6d1ca; }
+.sonar-telemetry strong { color: var(--green); }
+
+.sonar-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); gap: 14px; align-items: start; }
+.sonar-stage { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: radial-gradient(circle at 50% 50%, #162120 0%, #101316 74%); }
+.sonar-svg { display: block; width: 100%; max-width: 540px; height: auto; margin: auto; overflow: visible; }
+.sonar-ring { fill: none; stroke: #222c2a; stroke-width: 1; stroke-dasharray: 3 4; }
+.sonar-ring-outer { stroke-dasharray: none; stroke: #2d3936; }
+.sonar-ray { stroke: #1e2725; stroke-width: 1; }
+.sonar-hub { fill: var(--green); stroke: #101316; stroke-width: 2; }
+.sonar-sweep { transform-origin: 280px 280px; animation: sonar-rotate 6s linear infinite; pointer-events: none; }
+.sonar-sector-cell { cursor: pointer; transition: opacity 150ms ease; stroke: #101316; stroke-width: 1; }
+.sonar-cell-ok { fill: rgba(198, 243, 107, 0.36); }
+.sonar-cell-active { fill: rgba(255, 200, 87, 0.52); }
+.sonar-cell-alert { fill: rgba(255, 135, 107, 0.72); }
+.sonar-sector-cell.is-dim, .sonar-edge.is-dim, .sonar-node.is-dim { opacity: 0.2; }
+.sonar-sector-label { fill: var(--muted); font-size: 10px; cursor: pointer; }
+.sonar-sector-label.is-selected { fill: var(--green); font-weight: 700; }
+.sonar-edge { stroke: #31403c; stroke-width: 1.2; }
+.sonar-edge-active { stroke: rgba(198, 243, 107, 0.55); }
+.sonar-edge-highlight, .sonar-edge-failed { stroke: rgba(255, 135, 107, 0.7); }
+.sonar-edge.is-selected { stroke: var(--green); stroke-width: 2.2; }
+.sonar-node { cursor: pointer; }
+.sonar-node:focus-visible { outline: none; }
+.sonar-node:focus-visible circle, .sonar-node:focus-visible polygon { stroke: #ffffff; stroke-width: 2; }
+.sonar-node-active circle { fill: var(--green); }
+.sonar-node-done circle { fill: #5e6d68; }
+.sonar-node-highlight polygon { fill: var(--amber); stroke: #101316; stroke-width: 1.5; }
+.sonar-node-failed polygon { fill: var(--red); stroke: #101316; stroke-width: 1.5; }
+.sonar-node.is-selected circle, .sonar-node.is-selected polygon { stroke: #ffffff; stroke-width: 2; }
+.sonar-ping { fill: none; stroke: var(--amber); stroke-width: 1.4; transform-box: fill-box; transform-origin: center; animation: sonar-ripple 2.2s ease-out infinite; pointer-events: none; }
+.sonar-ping-failed { stroke: var(--red); }
+
+.sonar-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sonar-role-chip { font-size: 11px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 99px; background: #151a1c; color: #c6d1ca; }
+.sonar-role-chip small { display: inline; margin-left: 4px; color: var(--green); }
+
+.sonar-inspector { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #111718; max-height: 580px; overflow: auto; }
+.sonar-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.sonar-tabs button { margin: 0; border: 1px solid transparent; border-radius: 7px; padding: 5px 9px; font-size: 12px; color: var(--muted); background: transparent; }
+.sonar-tabs button[aria-selected="true"] { color: var(--green); border-color: #4d652f; background: #19221a; }
+.sonar-filter-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid #4d652f; border-radius: 8px; font-size: 12px; background: #162017; }
+.sonar-filter-pill button { margin: 0; padding: 3px 8px; font-size: 11px; }
+.sonar-log { list-style: none; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #0c0f11; display: grid; gap: 4px; font-size: 11px; font-family: ui-monospace, monospace; }
+.sonar-log li { overflow-wrap: anywhere; color: #c6d1ca; }
+.sonar-log-cur { color: var(--amber); }
+.sonar-log-error strong { color: var(--red); }
+.sonar-log-success strong { color: var(--green); }
+.sonar-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sonar-card { border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; background: #151a1c; display: grid; gap: 4px; cursor: pointer; }
+.sonar-card:hover, .sonar-card.is-selected { border-color: var(--green); }
+.sonar-card-error { border-left: 3px solid var(--red); }
+.sonar-card-artifact { border-left: 3px solid var(--amber); }
+.sonar-card-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; font-size: 12px; }
+.sonar-card-head a { color: var(--green); overflow-wrap: anywhere; }
+.sonar-card-badge { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 2px 6px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+
+@keyframes sonar-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes sonar-ripple { 0% { transform: scale(0.7); opacity: 0.85; } 100% { transform: scale(2.1); opacity: 0; } }
+
+@media (max-width: 900px) {
+  .sonar-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sonar-sweep, .sonar-ping { animation: none; }
+}
