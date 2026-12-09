@@ -35,6 +35,12 @@ export function createCommandApi({ fetchImpl = fetch } = {}) {
     enrollments: async () => (await request('/v1/enrollments')).nodes ?? [],
     issueTokens: (input) => post('/v1/enrollment-tokens', input),
     approveNode: (nodeId) => post(`/v1/nodes/${encodeURIComponent(nodeId)}/approve`),
+    /** The organization's catalog in force and each node's status with it. */
+    catalog: (org) => request(`/v1/organizations/${encodeURIComponent(org)}/catalog`),
+    /** The organization's definition versions, newest first. */
+    definitions: async (org) => (await request(`/v1/organizations/${encodeURIComponent(org)}/definitions`)).definitions ?? [],
+    /** Puts an earlier published version's catalog back, as a new revision. */
+    rollbackCatalog: (org, definitionVersion) => post(`/v1/organizations/${encodeURIComponent(org)}/catalog/rollback`, { definitionVersion }),
     revokeNode: (nodeId) => post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`),
     /** One command to one node; resolves to `{ ok, result }` or `{ ok: false, held, error }`. */
     async command(nodeId, method, params = {}, commandId) {
@@ -109,9 +115,25 @@ export function createFixtureApi() {
     { nodeId: 'gpu-1', organizationId: 'acme', approved: false, enrolledAt: now }
   ];
   const sent = [];
+  let catalog = {
+    organizationId: 'acme',
+    current: { organizationId: 'acme', assignment: 2, catalogVersion: 4, sha256: 'b3f1c0a9d2e4f6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e2f4a6', reason: 'published', assignedBy: { kind: 'user', id: 'ana' }, assignedAt: now },
+    nodes: [
+      { nodeId: 'node-build-01', capability: true, connected: true, status: 'applied', appliedCatalog: { organizationId: 'acme', applyRevision: 2, catalogVersion: 4 }, delivery: { applyRevision: 2, catalogVersion: 4, status: 'applied', conflicts: [{ section: 'nodePolicy', key: 'run.start', organization: 'confirm', local: 'deny', effective: 'deny' }] } },
+      { nodeId: 'node-build-02', capability: true, connected: true, status: 'awaiting_confirmation', appliedCatalog: { organizationId: 'acme', applyRevision: 1, catalogVersion: 2 }, delivery: { applyRevision: 2, catalogVersion: 4, status: 'awaiting_confirmation', conflicts: [] } },
+      { nodeId: 'gpu-1', capability: false, connected: false, status: 'unsupported', appliedCatalog: null, delivery: null }
+    ]
+  };
   return {
     mode: 'fixture',
     sent,
+    catalog: async () => structuredClone(catalog),
+    definitions: async () => [4, 3, 2].map((v) => ({ definition_version: v, status: 'published' })),
+    async rollbackCatalog(org, definitionVersion) {
+      if (definitionVersion === catalog.current.catalogVersion) throw new Error('that catalog is already in force');
+      catalog = { ...catalog, current: { ...catalog.current, assignment: catalog.current.assignment + 1, catalogVersion: definitionVersion, reason: 'rollback', assignedAt: new Date().toISOString() } };
+      return { organizationId: org, current: catalog.current };
+    },
     instance: async () => ({ instanceId: 'cmd-fixture000000000', product: 'agentux-command' }),
     nodes: async () => structuredClone(nodes),
     enrollments: async () => structuredClone(enrollments),

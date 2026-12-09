@@ -33,6 +33,7 @@
         <button type="button" class="nav-tab" data-view="fleet" aria-current="page">Fleet</button>
         <button type="button" class="nav-tab" data-view="missions" aria-current="false">Missions</button>
         <button type="button" class="nav-tab" data-view="schedules" aria-current="false">Schedules</button>
+        <button type="button" class="nav-tab" data-view="catalog" aria-current="false">Catalog</button>
       </nav>
       <div id="fleet-view">
       <section class="metrics" aria-label="Fleet overview">
@@ -96,6 +97,29 @@
         <ul id="log" class="event-list"></ul>
       </section>
       </div>
+      <section id="catalog-view" hidden aria-labelledby="catalog-heading">
+        <section class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">ORGANIZATION CATALOG</p><h2 id="catalog-heading">Tools and policies on every node</h2></div><button id="catalog-refresh" type="button">Refresh</button></div>
+          <p class="subtle">The <code>catalog</code> section of the published organization definition: MCP servers, skills, instructions, node policy and permission defaults. Nodes keep their secrets; where a node's own rule is stricter, it wins and shows here as a conflict.</p>
+          <div class="mission-filters"><label for="catalog-org">Organization</label><select id="catalog-org" aria-label="Organization"></select></div>
+          <p id="catalog-summary" class="mission-state" role="status" aria-live="polite">Loading the catalog…</p>
+          <div id="catalog-current"></div>
+          <form id="catalog-rollback" class="catalog-rollback" hidden>
+            <label for="catalog-rollback-version">Roll back to</label>
+            <select id="catalog-rollback-version"></select>
+            <button type="submit" class="danger-button">Roll back</button>
+            <small>Nodes get the earlier version as a new revision. Command refuses a version without a different catalog.</small>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="catalog-nodes-title">
+          <div class="panel-heading"><div><p class="eyebrow">NODES</p><h2 id="catalog-nodes-title">Where each node stands</h2></div></div>
+          <table class="nodes catalog-nodes" aria-label="Catalog by node">
+            <thead><tr><th>Node</th><th>Status</th><th>Holds</th><th>Conflicts</th></tr></thead>
+            <tbody id="catalog-rows"></tbody>
+          </table>
+          <p class="empty" id="catalog-empty" hidden>No node of this organization has reported yet.</p>
+        </section>
+      </section>
       <section id="mission-view" hidden aria-labelledby="mission-heading">
         <section class="panel mission-head">
           <div class="panel-heading"><div><p class="eyebrow">REMOTE OPERATIONS</p><h2 id="mission-heading">Mission workspace</h2></div><button id="mission-refresh" type="button">Refresh missions</button></div>

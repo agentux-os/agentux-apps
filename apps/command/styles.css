@@ -160,3 +160,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 600px) { .schedule-facts { grid-template-columns: 1fr; } #schedule-dialog { padding: 14px; } }
 .form-field textarea:focus-visible, .link-button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .heading-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; } .heading-actions button { margin: 0; } #schedule-detail h4 { margin: 20px 0 6px; color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+
+/* Organization catalog */
+.catalog-facts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 12px 0; }
+.catalog-facts dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.catalog-facts dd { margin: 4px 0 0; }
+.catalog-rollback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.catalog-rollback .danger-button { margin: 0; }
+.catalog-nodes small { display: block; }
+.catalog-status { font-weight: 600; }
+.catalog-ok .catalog-status { color: var(--green); }
+.catalog-wait .catalog-status { color: var(--amber); }
+.catalog-bad .catalog-status { color: var(--red); }
+.catalog-off .catalog-status { color: var(--muted); }
+.catalog-conflicts { margin: 0; padding-left: 16px; }
