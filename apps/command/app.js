@@ -2,6 +2,7 @@ import { agentsOf, commandMany, createCommandApi, createFixtureApi, limitsOf, no
 import { mountMissionWorkspace } from './mission-workspace.js';
 import { mountScheduleWorkspace } from './schedule-workspace.js';
 import { mountCatalog } from './catalog.js';
+import { mountIntake } from './intake.js';
 
 const $ = (id) => document.getElementById(id);
 const config = globalThis.AGENTUX_COMMAND_CONFIG || {};
@@ -66,16 +67,21 @@ scheduleWorkspace = mountScheduleWorkspace({
   getNodes: () => nodes,
   getGrants: () => operatorGrants,
   getMissionIds: () => missionWorkspace.missionIds,
-  onOpenRun: (organizationId, runId) => {
-    $('mission-view').hidden = false;
-    $('fleet-view').hidden = true;
-    $('schedule-view').hidden = true;
-    $('catalog-view').hidden = true;
-    document.querySelectorAll('.nav-tab').forEach((button) => button.setAttribute('aria-current', button.dataset.view === 'missions' ? 'page' : 'false'));
-    $('console-title').innerHTML = VIEWS.missions[1];
-    void missionWorkspace.openRun(organizationId, runId).then(() => $('run-title')?.focus());
-  }
+  onOpenRun: (organizationId, runId) => openRun(organizationId, runId)
 });
+
+/** Shows a run in the Missions workspace, from wherever it was started or linked. */
+function openRun(organizationId, runId) {
+  $('mission-view').hidden = false;
+  $('fleet-view').hidden = true;
+  $('schedule-view').hidden = true;
+  $('catalog-view').hidden = true;
+  document.querySelectorAll('.nav-tab').forEach((button) => button.setAttribute('aria-current', button.dataset.view === 'missions' ? 'page' : 'false'));
+  $('console-title').innerHTML = VIEWS.missions[1];
+  void missionWorkspace.openRun(organizationId, runId).then(() => $('run-title')?.focus());
+}
+
+mountIntake({ api, config, getNodes: () => nodes, getGrants: () => operatorGrants, onStarted: openRun, log: (message) => log(message) });
 
 catalog = mountCatalog({ api, config, getNodes: () => nodes, getGrants: () => operatorGrants, log: (message) => log(message) });
 
@@ -268,7 +274,7 @@ $('token-form').addEventListener('submit', async (event) => {
   const input = {
     organizationId: form.get('organizationId'),
     count: Number(form.get('count')) || 1,
-    nodeName: form.get('nodeName') || undefined,
+    nodeName: form.get('targetNodeName') || undefined,
     ttlMinutes: (Number(form.get('ttlHours')) || 24) * 60,
     requireApproval: form.get('requireApproval') === 'on',
     ...(form.get('profile') ? { provision: { profile: form.get('profile'), user: form.get('user') || 'dev' } } : {})

@@ -40,6 +40,10 @@ export function createCommandApi({ fetchImpl = fetch } = {}) {
     /** The organization's definition versions, newest first. */
     definitions: async (org) => (await request(`/v1/organizations/${encodeURIComponent(org)}/definitions`)).definitions ?? [],
     /** Puts an earlier published version's catalog back, as a new revision. */
+    /** One definition version, with its document. */
+    definition: (org, version) => request(`/v1/organizations/${encodeURIComponent(org)}/definitions/${encodeURIComponent(version)}`),
+    /** Starts a mission run: `{ missionId, repository, prompt, title?, nodeId? }`. */
+    startRun: (org, input) => post(`/v1/organizations/${encodeURIComponent(org)}/runs`, input),
     rollbackCatalog: (org, definitionVersion) => post(`/v1/organizations/${encodeURIComponent(org)}/catalog/rollback`, { definitionVersion }),
     revokeNode: (nodeId) => post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`),
     /** One command to one node; resolves to `{ ok, result }` or `{ ok: false, held, error }`. */
@@ -90,6 +94,28 @@ export function nodeState(node, now = Date.now()) {
   return node.capacity?.waitingForHuman ? 'waiting' : 'online';
 }
 
+/** The demo organization's published definition: its missions and workflows. */
+const FIXTURE_DEFINITION = {
+  schema_version: '1.0',
+  organization: { id: 'acme', name: 'Acme Robotics' },
+  areas: [{ id: 'engineering', name: 'Engineering' }, { id: 'support', name: 'Customer support' }],
+  roles: [{ id: 'developer', name: 'Developer', principal_kind: 'agent' }, { id: 'lead', name: 'Team lead', principal_kind: 'human' }],
+  missions: [
+    { id: 'fix-bug', area_id: 'engineering', name: 'Fix a reported bug', success_criteria: ['tests_green', 'pull_request_opened'] },
+    { id: 'update-docs', area_id: 'support', name: 'Update the help pages', success_criteria: ['pull_request_opened'] },
+    { id: 'ship-release', area_id: 'engineering', name: 'Ship a release', success_criteria: ['approval_recorded'], node_requirements: { harnesses: ['codex'] } },
+    { id: 'audit-licenses', area_id: 'engineering', name: 'Audit third-party licenses' }
+  ],
+  workflows: [
+    { id: 'fix-bug-v1', mission_id: 'fix-bug', steps: [{ id: 'implement', kind: 'agent', role_id: 'developer', next: ['review'] }, { id: 'review', kind: 'gate', gate_id: 'lead-review', next: ['merge'] }, { id: 'merge', kind: 'action', next: [] }] },
+    { id: 'update-docs-v1', mission_id: 'update-docs', steps: [{ id: 'write', kind: 'agent', role_id: 'developer', next: [] }] },
+    { id: 'ship-release-v1', mission_id: 'ship-release', steps: [{ id: 'build', kind: 'agent', role_id: 'developer', next: ['approve'] }, { id: 'approve', kind: 'gate', gate_id: 'lead-review', next: [] }] }
+  ],
+  gates: [{ id: 'lead-review', kind: 'approval', required_permissions: ['approval.decide'], policy: 'human-required' }],
+  agents: [],
+  nodes: []
+};
+
 /** Fixture data for a console with no Command server configured. */
 export function createFixtureApi() {
   const now = new Date().toISOString();
@@ -129,6 +155,13 @@ export function createFixtureApi() {
     sent,
     catalog: async () => structuredClone(catalog),
     definitions: async () => [4, 3, 2].map((v) => ({ definition_version: v, status: 'published' })),
+    definition: async (org, version) => ({ organization_id: org, definition_version: version, status: 'published', document: structuredClone(FIXTURE_DEFINITION) }),
+    async startRun(org, input) {
+      if (!input.missionId || !input.repository || !input.prompt) throw Object.assign(new Error('repository and prompt are required'), { status: 422 });
+      const run = { runId: `run-demo-${sent.length + 1}`, organizationId: org, missionId: input.missionId, status: 'running', input };
+      sent.push({ method: 'runs.start', params: input });
+      return run;
+    },
     async rollbackCatalog(org, definitionVersion) {
       if (definitionVersion === catalog.current.catalogVersion) throw new Error('that catalog is already in force');
       catalog = { ...catalog, current: { ...catalog.current, assignment: catalog.current.assignment + 1, catalogVersion: definitionVersion, reason: 'rollback', assignedAt: new Date().toISOString() } };

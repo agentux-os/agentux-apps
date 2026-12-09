@@ -9,8 +9,9 @@ const schedules = await readFile(new URL('../apps/command/schedules.js', import.
 const scheduleWorkspace = await readFile(new URL('../apps/command/schedule-workspace.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../apps/command/styles.css', import.meta.url), 'utf8');
 const catalog = await readFile(new URL('../apps/command/catalog.js', import.meta.url), 'utf8');
+const intake = await readFile(new URL('../apps/command/intake.js', import.meta.url), 'utf8');
 
-for (const marker of ['node-rows', 'batch', 'prefs-editor', 'token-form', 'enrollments', 'metric-limits', 'mission-view', 'mission-activity', 'mission-approvals', 'agent-activity', 'schedule-view', 'schedule-dialog', 'data-view="schedules"', 'catalog-view', 'catalog-rows', 'catalog-rollback', 'data-view="catalog"']) {
+for (const marker of ['node-rows', 'batch', 'prefs-editor', 'token-form', 'enrollments', 'metric-limits', 'mission-view', 'mission-activity', 'mission-approvals', 'agent-activity', 'schedule-view', 'schedule-dialog', 'data-view="schedules"', 'catalog-view', 'catalog-rows', 'catalog-rollback', 'data-view="catalog"', 'intake-form', 'intake-review', 'intake-start']) {
   if (!html.includes(marker)) throw new Error(`missing Command console surface: ${marker}`);
 }
 for (const marker of ['commandMany', 'issueTokens', 'limits.clear', 'harness.test', 'preferences.set', 'request.resolve', 'run.cancel', 'escape(', 'mountMissionWorkspace', 'mountScheduleWorkspace', 'openRun']) {
@@ -36,6 +37,10 @@ for (const marker of ['catalogRows', 'rollbackChoices', 'organization.publish', 
   if (!catalog.includes(marker)) throw new Error(`missing catalog behavior: ${marker}`);
 }
 await import('../apps/command/catalog.test.mjs');
+for (const marker of ['missionChoices', 'placementPreview', 'proposal', 'node.command', 'esc(']) {
+  if (!intake.includes(marker)) throw new Error(`missing guided intake behavior: ${marker}`);
+}
+await import('../apps/command/intake.test.mjs');
 await (await import('./shared-schedules.mjs')).checkSharedSchedules();
 const { shipped, version } = await import('./bundle.mjs');
 if (shipped('apps/command').some((f) => f.endsWith('.test.mjs'))) throw new Error('the console bundle would ship tests');
