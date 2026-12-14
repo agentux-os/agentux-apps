@@ -16,7 +16,30 @@ export function runStatus(status) {
   }
 }
 
+/**
+ * What needs an operator about a node's signed commands (agentux-protocol
+ * ADR 0022), from what Command learnt: keys it has not confirmed, refused
+ * or replaced, a signature it refused since it last took Command's keys,
+ * and a clock drifting off Command's. `blocking` when it refuses Command's
+ * commands.
+ */
+export function nodeWarnings(node) {
+  const warnings = [];
+  const trust = node.commandTrust;
+  if (trust?.status === 'applied' && trust.confirmed === false) warnings.push({ text: t('node.keysUnconfirmed'), blocking: false });
+  if (trust?.status === 'mismatch') warnings.push({ text: t('node.keysMismatch'), blocking: true });
+  if (trust?.status === 'refused') warnings.push({ text: t('node.keysRefused'), blocking: true });
+  if (node.signatureRefusedAt && !(trust?.at && Date.parse(trust.at) > Date.parse(node.signatureRefusedAt))) {
+    warnings.push({ text: t('node.signatureRefused'), blocking: true });
+  }
+  const offset = node.clockOffsetSeconds > 0 ? `+${node.clockOffsetSeconds}` : String(node.clockOffsetSeconds);
+  if (node.clockStatus === 'near_limit') warnings.push({ text: t('node.clockNear', { offset }), blocking: false });
+  if (node.clockStatus === 'beyond_limit') warnings.push({ text: t('node.clockBeyond', { offset }), blocking: true });
+  return warnings;
+}
+
 function nodeStatus(node) {
+  if (node.presence === 'online' && nodeWarnings(node).some((w) => w.blocking)) return 'blocked';
   if (node.presence === 'online') return node.status === 'pending_approval' ? 'waiting' : 'active';
   if (node.presence === 'degraded') return 'waiting';
   if (node.presence === 'offline') return 'blocked';
@@ -51,11 +74,14 @@ export function officeModel(projection) {
   };
 
   const desks = [
-    ...(projection.nodes || []).map((node) => ({
-      id: `node:${node.id}`, name: node.name || node.id, kind: 'Node', status: nodeStatus(node),
-      detail: [node.presence, node.connected === false ? 'not connected' : null, node.agentuxVersion].filter(Boolean).join(' · '),
-      area: '', mission: ''
-    })),
+    ...(projection.nodes || []).map((node) => {
+      const warnings = nodeWarnings(node).map((w) => w.text);
+      return {
+        id: `node:${node.id}`, name: node.name || node.id, kind: 'Node', status: nodeStatus(node),
+        detail: [node.presence, node.connected === false ? 'not connected' : null, node.agentuxVersion, ...warnings].filter(Boolean).join(' · '),
+        warnings, area: '', mission: ''
+      };
+    }),
     ...(projection.agents || []).map((agent) => ({
       id: `agent:${agent.id}`, name: agent.name || agent.id, kind: 'Agent', status: runStatus(agent.status),
       detail: agent.role_id || agent.roleId || agent.kind || '', ...placeOf(agent.missionId || agent.mission_id)
