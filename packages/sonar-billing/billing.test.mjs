@@ -298,3 +298,114 @@ test('Billing HTTP handler supports /v1/pay redirect and sends unlock email via 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Billing HTTP handler supports recurring Stripe subscriptions and /v1/subscriptions/unlock', async () => {
+  const secret = 'whsec_sub_test';
+  const digest = 'e'.repeat(64);
+  let stripeForm = '';
+
+  const mockFetch = async (url, init) => {
+    if (url === 'https://api.stripe.com/v1/checkout/sessions') {
+      stripeForm = init.body;
+      return new Response(JSON.stringify({ id: 'cs_sub_1', url: 'https://checkout.stripe.com/pay/cs_sub_1' }), { status: 200 });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  const server = http.createServer(createBillingHandler({
+    stripeSecretKey: 'sk_test_123',
+    stripeWebhookSecret: secret,
+    signingKeyPem: PRIVATE_PEM,
+    stripeSubscriptionPriceId: 'price_pro_monthly',
+    subscriptionApiToken: 'sub_api_secret',
+    fetchImpl: mockFetch
+  }));
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const subCheckout = await fetch(`${baseUrl}/v1/subscriptions/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org: 'acme', email: 'fin@acme.test' })
+    });
+    assert.equal(subCheckout.status, 201);
+    assert.match(stripeForm, /mode=subscription/);
+    assert.match(stripeForm, /line_items%5B0%5D%5Bprice%5D=price_pro_monthly/);
+
+    // Before activation: 401 without token, 402 without active subscription
+    const unauth = await fetch(`${baseUrl}/v1/subscriptions/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong' },
+      body: JSON.stringify({ org: 'acme', run: 'r-1', digest })
+    });
+    assert.equal(unauth.status, 401);
+
+    const unpaid = await fetch(`${baseUrl}/v1/subscriptions/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer sub_api_secret' },
+      body: JSON.stringify({ org: 'acme', run: 'r-1', digest })
+    });
+    assert.equal(unpaid.status, 402);
+
+    // Activate via Stripe webhook
+    const activeEvent = JSON.stringify({
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_sub_1',
+          mode: 'subscription',
+          payment_status: 'paid',
+          subscription: 'sub_123',
+          customer: 'cus_123',
+          metadata: { org: 'acme' }
+        }
+      }
+    });
+    const hookActive = await fetch(`${baseUrl}/v1/webhooks/stripe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signStripeHeader(activeEvent, secret) },
+      body: activeEvent
+    });
+    assert.equal(hookActive.status, 200);
+
+    const unlocked = await fetch(`${baseUrl}/v1/subscriptions/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer sub_api_secret' },
+      body: JSON.stringify({ org: 'acme', run: 'r-1', digest })
+    });
+    assert.equal(unlocked.status, 200);
+    const unlockedBody = await unlocked.json();
+    assert.equal(unlockedBody.ref, 'sub:sub_123');
+    assert.equal(verifyUnlockToken({
+      publicKeyBase64Url: PUBLIC_B64,
+      token: unlockedBody.unlockToken,
+      org: 'acme',
+      run: 'r-1',
+      digest
+    }).ref, 'sub:sub_123');
+
+    // Cancel via webhook -> 402 again
+    const cancelEvent = JSON.stringify({
+      type: 'customer.subscription.deleted',
+      data: { object: { id: 'sub_123', customer: 'cus_123', metadata: { org: 'acme' } } }
+    });
+    const hookCancel = await fetch(`${baseUrl}/v1/webhooks/stripe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signStripeHeader(cancelEvent, secret) },
+      body: cancelEvent
+    });
+    assert.equal(hookCancel.status, 200);
+
+    const afterCancel = await fetch(`${baseUrl}/v1/subscriptions/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer sub_api_secret' },
+      body: JSON.stringify({ org: 'acme', run: 'r-2', digest })
+    });
+    assert.equal(afterCancel.status, 402);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

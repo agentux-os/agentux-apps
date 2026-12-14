@@ -1,7 +1,14 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { createCheckoutSession, extractUnlockIntent, verifyStripeSignature } from './stripe.mjs';
+import {
+  createCheckoutSession,
+  createSubscriptionCheckoutSession,
+  extractSubscriptionUpdate,
+  extractUnlockIntent,
+  verifyStripeSignature
+} from './stripe.mjs';
 import { derivePublicKeyBase64Url, signUnlockToken } from './tokens.mjs';
 import { sendUnlockEmail } from './email.mjs';
 
@@ -67,6 +74,13 @@ function validateRedirectUrl(rawUrl, allowedOrigins) {
   return parsed.toString();
 }
 
+function timingSafeEqualString(a, b) {
+  const bufA = Buffer.from(String(a ?? ''), 'utf8');
+  const bufB = Buffer.from(String(b ?? ''), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function pruneExpired(tokensMap, nowMs = Date.now()) {
   for (const [key, value] of tokensMap.entries()) {
     if (value.expiresAt <= nowMs) tokensMap.delete(key);
@@ -88,6 +102,9 @@ export function createBillingHandler(config = {}) {
     stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '',
     signingKeyPem = process.env.SONAR_UNLOCK_SIGNING_KEY || '',
     stripePriceId = process.env.STRIPE_PRICE_ID || '',
+    stripeSubscriptionPriceId = process.env.STRIPE_SUBSCRIPTION_PRICE_ID || '',
+    subscriptionApiToken = process.env.SUBSCRIPTION_API_TOKEN || '',
+    subscriptionStoreFile = process.env.SUBSCRIPTION_STORE_FILE || '',
     amountCents = Number(process.env.SONAR_REPORT_PRICE_CENTS || 4900),
     currency = process.env.SONAR_REPORT_CURRENCY || 'usd',
     commandUrl = process.env.COMMAND_URL || '',
@@ -114,6 +131,7 @@ export function createBillingHandler(config = {}) {
   }
   const publicKey = derivePublicKeyBase64Url(signingKeyPem);
   const tokens = new Map();
+  const subscriptions = new Map();
   const allowedOrigins = parseAllowedOrigins(allowedRedirectConfig, [defaultSuccessUrl, defaultCancelUrl]);
   const baseHeaders = {
     'X-Content-Type-Options': 'nosniff',
@@ -212,6 +230,83 @@ export function createBillingHandler(config = {}) {
         return reply(res, 201, session);
       }
 
+      if (req.method === 'POST' && path === '/v1/subscriptions/checkout') {
+        if (!stripeSubscriptionPriceId) {
+          return reply(res, 503, { error: 'recurring subscriptions are not configured' });
+        }
+        const raw = await readBody(req);
+        let input;
+        try {
+          input = JSON.parse(raw || '{}');
+        } catch {
+          return reply(res, 400, { error: 'invalid JSON body' });
+        }
+        const { org, email = '', successUrl, cancelUrl } = input;
+        if (!ID_PATTERN.test(String(org ?? ''))) {
+          return reply(res, 400, { error: 'org must be 1..128 characters of [A-Za-z0-9._-]' });
+        }
+        const cleanEmail = String(email).trim();
+        if (cleanEmail && !EMAIL_PATTERN.test(cleanEmail)) {
+          return reply(res, 400, { error: 'invalid email address' });
+        }
+        let validatedSuccessUrl;
+        let validatedCancelUrl;
+        try {
+          validatedSuccessUrl = validateRedirectUrl(successUrl || defaultSuccessUrl, allowedOrigins);
+          validatedCancelUrl = validateRedirectUrl(cancelUrl || defaultCancelUrl, allowedOrigins);
+        } catch (err) {
+          return reply(res, 400, { error: err.message });
+        }
+        const session = await createSubscriptionCheckoutSession({
+          apiKey: stripeSecretKey,
+          priceId: stripeSubscriptionPriceId,
+          org,
+          customerEmail: cleanEmail,
+          successUrl: validatedSuccessUrl,
+          cancelUrl: validatedCancelUrl,
+          fetchImpl
+        });
+        return reply(res, 201, session);
+      }
+
+      if (req.method === 'POST' && path === '/v1/subscriptions/unlock') {
+        if (!subscriptionApiToken) {
+          return reply(res, 503, { error: 'subscription unlock API is not configured' });
+        }
+        const auth = String(req.headers.authorization || '');
+        const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+        if (!timingSafeEqualString(bearer, subscriptionApiToken)) {
+          return reply(res, 401, { error: 'unauthorized' });
+        }
+        const raw = await readBody(req);
+        let input;
+        try {
+          input = JSON.parse(raw || '{}');
+        } catch {
+          return reply(res, 400, { error: 'invalid JSON body' });
+        }
+        const { org, run, digest } = input;
+        if (!ID_PATTERN.test(String(org ?? '')) || !ID_PATTERN.test(String(run ?? ''))) {
+          return reply(res, 400, { error: 'org and run must be 1..128 characters of [A-Za-z0-9._-]' });
+        }
+        if (!SHA256_PATTERN.test(String(digest ?? ''))) {
+          return reply(res, 400, { error: 'digest must be a 64-character SHA-256 hex string' });
+        }
+        const sub = subscriptions.get(org);
+        if (!sub || !sub.active) {
+          return reply(res, 402, { error: 'organization has no active Sonar subscription' });
+        }
+        const ref = `sub:${sub.subscriptionId}`;
+        const unlockToken = signUnlockToken({
+          privateKeyPem: signingKeyPem,
+          org,
+          run,
+          digest,
+          ref
+        });
+        return reply(res, 200, { unlockToken, org, run, digest, ref });
+      }
+
       if (req.method === 'POST' && path === '/v1/webhooks/stripe') {
         const raw = await readBody(req);
         const sig = req.headers['stripe-signature'];
@@ -222,6 +317,12 @@ export function createBillingHandler(config = {}) {
         }
 
         const event = JSON.parse(raw);
+        const subUpdate = extractSubscriptionUpdate(event);
+        if (subUpdate) {
+          subscriptions.set(subUpdate.org, subUpdate);
+          await persistTokens(subscriptionStoreFile, subscriptions);
+          return reply(res, 200, { received: true, subscription: subUpdate });
+        }
         const intent = extractUnlockIntent(event);
         if (!intent) {
           return reply(res, 200, { received: true, unlocked: false });
