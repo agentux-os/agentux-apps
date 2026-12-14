@@ -46,6 +46,24 @@ export function createCommandApi({ fetchImpl = fetch } = {}) {
     startRun: (org, input) => post(`/v1/organizations/${encodeURIComponent(org)}/runs`, input),
     rollbackCatalog: (org, definitionVersion) => post(`/v1/organizations/${encodeURIComponent(org)}/catalog/rollback`, { definitionVersion }),
     revokeNode: (nodeId) => post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`),
+    /** Reads the Sonar security & PQC report for a run; returns `{ status, report }` for 200, 402, and 404. */
+    async sonarReport(org, run, mode = 'full') {
+      const response = await fetchImpl(
+        `/v1/organizations/${encodeURIComponent(org)}/runs/${encodeURIComponent(run)}/sonar-report?mode=${encodeURIComponent(mode)}`,
+        { credentials: 'same-origin', headers: { Accept: 'application/json' } }
+      );
+      if (response.status === 404) return { status: 404, report: null };
+      const body = await readJSON(response);
+      if (response.status === 200 || response.status === 402) {
+        return { status: response.status, report: body };
+      }
+      throw new Error(body?.error?.message || body?.error || `Command answered ${response.status}`);
+    },
+    /** Submits an Ed25519 unlock token to reveal the full Sonar report. */
+    unlockSonarReport: (org, run, unlockToken) => post(
+      `/v1/organizations/${encodeURIComponent(org)}/runs/${encodeURIComponent(run)}/sonar-report/unlock`,
+      { unlockToken }
+    ),
     /** One command to one node; resolves to `{ ok, result }` or `{ ok: false, held, error }`. */
     async command(nodeId, method, params = {}, commandId) {
       if (!NODE_COMMANDS.includes(method)) throw new Error(`not a node command: ${method}`);
