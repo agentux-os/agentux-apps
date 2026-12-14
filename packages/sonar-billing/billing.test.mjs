@@ -86,6 +86,7 @@ test('Billing HTTP handler creates checkout, processes paid webhook, and unlocks
     signingKeyPem: PRIVATE_PEM,
     commandUrl: 'https://cmd.local',
     commandToken: 'cmd_tok_abc',
+    corsOrigin: 'https://command.example.invalid',
     fetchImpl: mockFetch
   }));
 
@@ -95,14 +96,16 @@ test('Billing HTTP handler creates checkout, processes paid webhook, and unlocks
 
   try {
     const healthRes = await fetch(`${baseUrl}/healthz`);
-    assert.equal(healthRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal(healthRes.headers.get('access-control-allow-origin'), 'https://command.example.invalid');
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(healthRes.headers.get('cache-control'), 'no-store');
     const health = await healthRes.json();
     assert.equal(health.ok, true);
     assert.equal(health.publicKey, PUBLIC_B64);
 
     const preflight = await fetch(`${baseUrl}/v1/checkout`, { method: 'OPTIONS' });
     assert.equal(preflight.status, 204);
-    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://command.example.invalid');
     assert.match(preflight.headers.get('access-control-allow-methods'), /POST/);
 
     const checkoutRes = await fetch(`${baseUrl}/v1/checkout`, {
@@ -152,6 +155,73 @@ test('Billing HTTP handler creates checkout, processes paid webhook, and unlocks
       run: 'run-99',
       digest
     }).ref, 'pi_test_999');
+
+    // Single-use claim: second fetch must return 404.
+    const secondClaim = await fetch(`${baseUrl}/v1/unlock-tokens/cs_test_999`);
+    assert.equal(secondClaim.status, 404);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Billing HTTP handler enforces redirect allowlist, input validation, body size limit, and server-only unlock mode', async () => {
+  const secret = 'whsec_sec_test';
+  const digest = 'c'.repeat(64);
+  const server = http.createServer(createBillingHandler({
+    stripeSecretKey: 'sk_test_123',
+    stripeWebhookSecret: secret,
+    signingKeyPem: PRIVATE_PEM,
+    allowedRedirectOrigins: ['https://command.example.invalid'],
+    exposeUnlockTokens: false,
+    commandUrl: 'https://cmd.local',
+    fetchImpl: async () => new Response(JSON.stringify({ unlocked: true }), { status: 200 })
+  }));
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const openRedirect = await fetch(`${baseUrl}/v1/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org: 'acme', run: 'run-1', digest, successUrl: 'https://evil.invalid/steal' })
+    });
+    assert.equal(openRedirect.status, 400);
+
+    const badDigest = await fetch(`${baseUrl}/v1/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org: 'acme', run: 'run-1', digest: 'not-sha256' })
+    });
+    assert.equal(badDigest.status, 400);
+
+    const oversized = await fetch(`${baseUrl}/v1/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org: 'acme', run: 'run-1', digest, pad: 'x'.repeat(70 * 1024) })
+    });
+    assert.equal(oversized.status, 413);
+
+    const event = JSON.stringify({
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_server_only',
+          payment_status: 'paid',
+          payment_intent: 'pi_server_only',
+          metadata: { org: 'acme', run: 'run-1', digest }
+        }
+      }
+    });
+    const hook = await fetch(`${baseUrl}/v1/webhooks/stripe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signStripeHeader(event, secret) },
+      body: event
+    });
+    assert.equal(hook.status, 200);
+    const claimDisabled = await fetch(`${baseUrl}/v1/unlock-tokens/cs_server_only`);
+    assert.equal(claimDisabled.status, 404);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

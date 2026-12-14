@@ -4,15 +4,71 @@ import { pathToFileURL } from 'node:url';
 import { createCheckoutSession, extractUnlockIntent, verifyStripeSignature } from './stripe.mjs';
 import { derivePublicKeyBase64Url, signUnlockToken } from './tokens.mjs';
 
-function sendJson(res, status, body, corsHeaders = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders });
+const MAX_BODY_BYTES = 64 * 1024;
+const ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
+
+function sendJson(res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
   res.end(JSON.stringify(body));
 }
 
 async function readBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      const err = new Error('request body too large');
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks).toString('utf8');
+}
+
+function parseAllowedOrigins(raw, fallbackUrls = []) {
+  const set = new Set();
+  const list = Array.isArray(raw) ? raw : String(raw || '').split(',');
+  for (const item of list) {
+    const trimmed = String(item || '').trim();
+    if (!trimmed) continue;
+    try {
+      set.add(new URL(trimmed).origin);
+    } catch { /* ignore invalid origin */ }
+  }
+  if (!set.size) {
+    for (const u of fallbackUrls) {
+      try {
+        set.add(new URL(u).origin);
+      } catch { /* ignore */ }
+    }
+  }
+  return set;
+}
+
+function validateRedirectUrl(rawUrl, allowedOrigins) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('invalid redirect URL');
+  }
+  const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+  if (parsed.protocol !== 'https:' && !isLocalHttp) {
+    throw new Error('redirect URL must use https');
+  }
+  if (!allowedOrigins.has(parsed.origin)) {
+    throw new Error(`redirect origin not allowed: ${parsed.origin}`);
+  }
+  return parsed.toString();
+}
+
+function pruneExpired(tokensMap, nowMs = Date.now()) {
+  for (const [key, value] of tokensMap.entries()) {
+    if (value.expiresAt <= nowMs) tokensMap.delete(key);
+  }
 }
 
 async function persistTokens(filePath, tokensMap) {
@@ -37,7 +93,11 @@ export function createBillingHandler(config = {}) {
     defaultSuccessUrl = process.env.CHECKOUT_SUCCESS_URL || 'https://command.example.invalid/console/?session_id={CHECKOUT_SESSION_ID}',
     defaultCancelUrl = process.env.CHECKOUT_CANCEL_URL || 'https://command.example.invalid/console/',
     tokenStoreFile = process.env.TOKEN_STORE_FILE || '',
-    corsOrigin = process.env.CORS_ORIGIN || '*',
+    corsOrigin = process.env.CORS_ORIGIN || '',
+    allowedRedirectOrigins: allowedRedirectConfig = process.env.ALLOWED_REDIRECT_ORIGINS || '',
+    tokenTtlMs = Number(process.env.TOKEN_TTL_MS || 3600_000),
+    singleUseClaim = config.singleUseClaim ?? true,
+    exposeUnlockTokens = config.exposeUnlockTokens ?? ((process.env.EXPOSE_UNLOCK_TOKENS ?? 'true') !== 'false'),
     fetchImpl = fetch
   } = config;
 
@@ -46,19 +106,25 @@ export function createBillingHandler(config = {}) {
   }
   const publicKey = derivePublicKeyBase64Url(signingKeyPem);
   const tokens = new Map();
-  const corsHeaders = {
-    'Access-Control-Allow-Origin': corsOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+  const allowedOrigins = parseAllowedOrigins(allowedRedirectConfig, [defaultSuccessUrl, defaultCancelUrl]);
+  const baseHeaders = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+    ...(corsOrigin ? {
+      'Access-Control-Allow-Origin': corsOrigin,
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+    } : {})
   };
-  const reply = (res, status, body) => sendJson(res, status, body, corsHeaders);
+  const reply = (res, status, body) => sendJson(res, status, body, baseHeaders);
 
   return async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const path = url.pathname;
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, corsHeaders);
+      res.writeHead(204, baseHeaders);
       res.end();
       return;
     }
@@ -77,8 +143,19 @@ export function createBillingHandler(config = {}) {
           return reply(res, 400, { error: 'invalid JSON body' });
         }
         const { org, run, digest, successUrl, cancelUrl } = input;
-        if (!org || !run || !digest) {
-          return reply(res, 400, { error: 'org, run, and digest are required' });
+        if (!ID_PATTERN.test(String(org ?? '')) || !ID_PATTERN.test(String(run ?? ''))) {
+          return reply(res, 400, { error: 'org and run must be 1..128 characters of [A-Za-z0-9._-]' });
+        }
+        if (!SHA256_PATTERN.test(String(digest ?? ''))) {
+          return reply(res, 400, { error: 'digest must be a 64-character SHA-256 hex string' });
+        }
+        let validatedSuccessUrl;
+        let validatedCancelUrl;
+        try {
+          validatedSuccessUrl = validateRedirectUrl(successUrl || defaultSuccessUrl, allowedOrigins);
+          validatedCancelUrl = validateRedirectUrl(cancelUrl || defaultCancelUrl, allowedOrigins);
+        } catch (err) {
+          return reply(res, 400, { error: err.message });
         }
         const session = await createCheckoutSession({
           apiKey: stripeSecretKey,
@@ -88,8 +165,8 @@ export function createBillingHandler(config = {}) {
           org,
           run,
           digest,
-          successUrl: successUrl || defaultSuccessUrl,
-          cancelUrl: cancelUrl || defaultCancelUrl,
+          successUrl: validatedSuccessUrl,
+          cancelUrl: validatedCancelUrl,
           fetchImpl
         });
         return reply(res, 201, session);
@@ -117,13 +194,15 @@ export function createBillingHandler(config = {}) {
           digest: intent.digest,
           ref: intent.ref
         });
+        pruneExpired(tokens);
         const record = {
           sessionId: intent.sessionId,
           unlockToken,
           org: intent.org,
           run: intent.run,
           digest: intent.digest,
-          ref: intent.ref
+          ref: intent.ref,
+          expiresAt: Date.now() + tokenTtlMs
         };
         tokens.set(intent.sessionId, record);
         await persistTokens(tokenStoreFile, tokens);
@@ -154,17 +233,26 @@ export function createBillingHandler(config = {}) {
       }
 
       if (req.method === 'GET' && path.startsWith('/v1/unlock-tokens/')) {
+        if (!exposeUnlockTokens) {
+          return reply(res, 404, { error: 'unlock token endpoint is disabled' });
+        }
         const sessionId = decodeURIComponent(path.slice('/v1/unlock-tokens/'.length));
+        pruneExpired(tokens);
         const record = tokens.get(sessionId);
         if (!record) {
           return reply(res, 404, { error: 'unlock token not found for session' });
         }
-        return reply(res, 200, record);
+        if (singleUseClaim) {
+          tokens.delete(sessionId);
+          await persistTokens(tokenStoreFile, tokens);
+        }
+        const { expiresAt: _expiresAt, ...publicRecord } = record;
+        return reply(res, 200, publicRecord);
       }
 
       return reply(res, 404, { error: 'not found' });
     } catch (err) {
-      return reply(res, 500, { error: err.message });
+      return reply(res, err.status || 500, { error: err.message });
     }
   };
 }
