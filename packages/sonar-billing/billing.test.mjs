@@ -226,3 +226,75 @@ test('Billing HTTP handler enforces redirect allowlist, input validation, body s
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Billing HTTP handler supports /v1/pay redirect and sends unlock email via Resend on paid webhook', async () => {
+  const secret = 'whsec_mail_test';
+  const digest = 'd'.repeat(64);
+  const sentEmails = [];
+  let stripeForm = '';
+
+  const mockFetch = async (url, init) => {
+    if (url === 'https://api.stripe.com/v1/checkout/sessions') {
+      stripeForm = init.body;
+      return new Response(JSON.stringify({ id: 'cs_mail_1', url: 'https://checkout.stripe.com/pay/cs_mail_1' }), { status: 200 });
+    }
+    if (url === 'https://api.resend.com/emails') {
+      sentEmails.push({ auth: init.headers.Authorization, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: 'email_123' }), { status: 200 });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  const server = http.createServer(createBillingHandler({
+    stripeSecretKey: 'sk_test_123',
+    stripeWebhookSecret: secret,
+    signingKeyPem: PRIVATE_PEM,
+    resendApiKey: 're_test_123',
+    consoleUrl: 'https://command.example.invalid/console/',
+    fetchImpl: mockFetch
+  }));
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const payRes = await fetch(`${baseUrl}/v1/pay?org=acme&run=run-7&digest=${digest}&email=ciso@acme.test`, {
+      redirect: 'manual'
+    });
+    assert.equal(payRes.status, 303);
+    assert.equal(payRes.headers.get('location'), 'https://checkout.stripe.com/pay/cs_mail_1');
+    assert.match(stripeForm, /customer_email=ciso%40acme\.test/);
+
+    const badPay = await fetch(`${baseUrl}/v1/pay?org=acme&run=run-7&digest=bad`);
+    assert.equal(badPay.status, 400);
+
+    const event = JSON.stringify({
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_mail_1',
+          payment_status: 'paid',
+          payment_intent: 'pi_mail_1',
+          customer_details: { email: 'ciso@acme.test' },
+          metadata: { org: 'acme', run: 'run-7', digest }
+        }
+      }
+    });
+    const hookRes = await fetch(`${baseUrl}/v1/webhooks/stripe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signStripeHeader(event, secret) },
+      body: event
+    });
+    assert.equal(hookRes.status, 200);
+    const hookBody = await hookRes.json();
+    assert.equal(hookBody.emailSent, true);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].auth, 'Bearer re_test_123');
+    assert.deepEqual(sentEmails[0].body.to, ['ciso@acme.test']);
+    assert.match(sentEmails[0].body.text, new RegExp(digest));
+    assert.match(sentEmails[0].body.html, /eyJ/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

@@ -60,6 +60,7 @@ export async function createCheckoutSession({
   org,
   run,
   digest,
+  customerEmail = '',
   successUrl,
   cancelUrl,
   fetchImpl = fetch
@@ -76,6 +77,9 @@ export async function createCheckoutSession({
   params.set('metadata[org]', org);
   params.set('metadata[run]', run);
   params.set('metadata[digest]', digest);
+  if (customerEmail && String(customerEmail).trim()) {
+    params.set('customer_email', String(customerEmail).trim());
+  }
 
   if (priceId) {
     params.set('line_items[0][price]', priceId);
@@ -127,6 +131,7 @@ export function extractUnlockIntent(event) {
     org,
     run,
     digest,
-    ref: session.payment_intent || session.id
+    ref: session.payment_intent || session.id,
+    customerEmail: session.customer_details?.email || session.customer_email || ''
   };
 }

@@ -113,15 +113,38 @@ function collectPlaybookRecipes(findings = []) {
   }));
 }
 
-function renderTeaserUnlock({ pqcFindings, findings, scores, roadmap, recipeCount }) {
+function sanitizeHttpUrl(rawUrl) {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(String(rawUrl));
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString().replace(/\/+$/, '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function renderTeaserUnlock({ pqcFindings, findings, scores, roadmap, recipeCount, contentDigest, billingUrl, orgId, runId }) {
+  const safeBilling = sanitizeHttpUrl(billingUrl);
+  const cleanOrg = String(orgId || 'target-org').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 128) || 'target-org';
+  const cleanRun = String(runId || 'latest').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 128) || 'latest';
+  const ctaBlock = safeBilling
+    ? `<form class="unlock-pay-form" action="${esc(safeBilling)}/v1/pay" method="GET" target="_blank">
+        <input type="hidden" name="org" value="${esc(cleanOrg)}">
+        <input type="hidden" name="run" value="${esc(cleanRun)}">
+        <input type="hidden" name="digest" value="${esc(contentDigest)}">
+        <input type="email" name="email" placeholder="Email to receive unlock key" aria-label="Email to receive unlock key">
+        <button type="submit" class="unlock-cta">Pay &amp; Unlock Full Report</button>
+      </form>`
+    : '<a class="unlock-cta" href="/report-full.html">Open Full Audit Report</a>';
   return `<section class="card upsell unlock-banner">
         <div class="unlock-head">
           <div>
             <p class="eyebrow">Post-Quantum Readiness &amp; CBOM Matrix (Locked)</p>
             <h2>Unlock Full Report, CBOM &amp; Auto-Fix Playbook</h2>
             <p class="muted">${pqcFindings.length} cryptographic assets require review (${scores.hndlCounts.p0} immediate Harvest-Now-Decrypt-Later P0 risks) across ${findings.length} verified findings.</p>
+            <p class="muted">Document SHA-256: <code>${esc(contentDigest)}</code></p>
           </div>
-          <a class="unlock-cta" href="/report-full.html">Open Full Audit Report</a>
+          ${ctaBlock}
         </div>
         <details class="unlock-preview">
           <summary>Preview Deliverable Checklist (${recipeCount} Auto-Fix Recipes Included)</summary>
@@ -158,13 +181,14 @@ function renderPlaybookSection(recipes) {
 }
 
 /** Render a standalone dark-mode Executive HTML report (teaser or full). */
-export function renderExecutiveReport(scanResult, { mode = 'full', organization = 'Target Environment' } = {}) {
+export function renderExecutiveReport(scanResult, { mode = 'full', organization = 'Target Environment', billingUrl = '', orgId = '', runId = '' } = {}) {
   const findings = scanResult?.findings || [];
   const scores = computeScores(findings);
   const roadmap = buildRoadmap(findings);
   const recipes = collectPlaybookRecipes(findings);
   const isTeaser = mode === 'teaser';
   const digest = createHash('sha256').update(JSON.stringify(findings)).digest('hex');
+  const contentDigest = createHash('sha256').update(JSON.stringify({ findings, cbom: scanResult?.cbom ?? null })).digest('hex');
 
   const pqcFindings = findings.filter((f) => f.pqc);
   const sectorsHtml = Object.entries(scores.bySector)
@@ -184,7 +208,7 @@ export function renderExecutiveReport(scanResult, { mode = 'full', organization 
   }).join('');
 
   const pqcSection = isTeaser
-    ? renderTeaserUnlock({ pqcFindings, findings, scores, roadmap, recipeCount: recipes.length })
+    ? renderTeaserUnlock({ pqcFindings, findings, scores, roadmap, recipeCount: recipes.length, contentDigest, billingUrl, orgId: orgId || organization, runId })
     : `<section class="card">
         <h2>Post-Quantum Cryptography (PQC) Migration Matrix</h2>
         ${pqcFindings.length ? `<table>
@@ -241,7 +265,9 @@ export function renderExecutiveReport(scanResult, { mode = 'full', organization 
     .sev-low, .sev-info { color: #c6f36b; border-color: #4d652f; }
     .redacted { color: #ffc857; font-style: italic; }
     .unlock-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
-    .unlock-cta { display: inline-block; background: #c6f36b; color: #101316; font-weight: 700; font-size: 13px; text-decoration: none; padding: 10px 16px; border-radius: 8px; white-space: nowrap; }
+    .unlock-pay-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .unlock-pay-form input[type="email"] { background: #0b0e10; color: #f2f5ef; border: 1px solid #2e4228; border-radius: 8px; padding: 10px 12px; font-size: 13px; min-width: 220px; }
+    .unlock-cta { display: inline-block; background: #c6f36b; color: #101316; font-weight: 700; font-size: 13px; text-decoration: none; padding: 10px 16px; border-radius: 8px; white-space: nowrap; border: 0; cursor: pointer; }
     .unlock-cta:hover { filter: brightness(1.06); }
     .unlock-preview { margin-top: 14px; border: 1px solid #2e4228; border-radius: 8px; background: #101612; padding: 10px 14px; }
     .unlock-preview summary { cursor: pointer; font-weight: 600; font-size: 13px; color: #c6f36b; }
