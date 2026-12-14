@@ -274,3 +274,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   .sonar-sweep, .sonar-ping { animation: none; }
 }
+
+.sonar-report { display: grid; gap: 12px; }
+.sonar-report-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: #13191b; }
+.sonar-report-locked { border-left: 3px solid var(--amber); }
+.sonar-report-unlocked { border-left: 3px solid var(--green); }
+.sonar-report-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.sonar-kpi { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #111618; display: grid; gap: 2px; }
+.sonar-kpi span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.sonar-kpi strong { font-size: 18px; }
+.sonar-report-table-wrap { overflow-x: auto; }
+.sonar-report-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sonar-report-table th, .sonar-report-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.sonar-sev { display: inline-block; padding: 2px 6px; border-radius: 99px; font-size: 10px; text-transform: uppercase; border: 1px solid var(--line); }
+.sonar-sev-critical { color: var(--red); border-color: var(--red); }
+.sonar-sev-high { color: var(--amber); border-color: var(--amber); }
+.sonar-unlock-form { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.sonar-unlock-form label { display: grid; gap: 4px; flex: 1 1 280px; font-size: 12px; color: var(--muted); }

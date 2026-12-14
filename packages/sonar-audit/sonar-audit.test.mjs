@@ -321,3 +321,33 @@ test('ingestTrivyJson deduplicates vulnerabilities and maps to finding.v1', () =
   assert.equal(findings[1].severity, 'info');
   assert.match(findings[1].remediationSummary, /no fixed version reported/);
 });
+
+test('publishSonarReport sends PUT payload with bearer token and returns teaser', async () => {
+  const { publishSonarReport } = await import('./publish.mjs');
+  const calls = [];
+  const mockFetch = async (url, init) => {
+    calls.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ mode: 'teaser', digestSha256: 'abc123', unlocked: false }), { status: 200 });
+  };
+
+  const result = await publishSonarReport({
+    baseUrl: 'https://cmd.example.invalid/',
+    orgId: 'acme',
+    runId: 'run-1',
+    token: 'tok-xyz',
+    scan: {
+      scannedFiles: 12,
+      generatedAt: '2026-12-09T00:00:00Z',
+      findings: [{ findingId: 'f-1', severity: 'high' }],
+      cbom: { bomFormat: 'CycloneDX' }
+    },
+    fetchImpl: mockFetch
+  });
+
+  assert.equal(result.digestSha256, 'abc123');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://cmd.example.invalid/v1/organizations/acme/runs/run-1/sonar-report');
+  assert.equal(calls[0].method, 'PUT');
+  assert.equal(calls[0].headers.Authorization, 'Bearer tok-xyz');
+  assert.equal(calls[0].body.scannedFiles, 12);
+});

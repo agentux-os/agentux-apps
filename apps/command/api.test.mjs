@@ -13,6 +13,8 @@ const fetchImpl = async (url, options) => {
     return { ok: true, status: 200, json: async () => ({ commandId: 'c1', result: { listed: true } }) };
   }
   if (url.endsWith('/v1/enrollments')) return { ok: true, status: 200, json: async () => ({ nodes: [{ nodeId: 'node-a', approved: false }] }) };
+  if (url.includes('/sonar-report?mode=full')) return { ok: false, status: 402, json: async () => ({ mode: 'teaser', digestSha256: 'd1' }) };
+  if (url.endsWith('/sonar-report/unlock')) return { ok: true, status: 200, json: async () => ({ unlocked: true, unlockRef: 'pi_1' }) };
   return { ok: false, status: 503, json: async () => ({ error: 'the node is not connected' }) };
 };
 const api = createCommandApi({ fetchImpl });
@@ -54,5 +56,12 @@ assert.equal(nodeState({ status: 'pending_approval' }), 'pending_approval');
 const issued = await fixture.issueTokens({ organizationId: 'acme', count: 2, provision: { profile: 'node', user: 'dev' } });
 assert.equal(issued.tokens.length, 2);
 assert.equal(issued.tokens[1].provision.command.enrollmentToken, issued.tokens[1].token);
+
+// Sonar report teaser (402) and unlock.
+const teaser = await api.sonarReport('acme', 'run-1');
+assert.equal(teaser.status, 402);
+assert.equal(teaser.report.digestSha256, 'd1');
+const unlocked = await api.unlockSonarReport('acme', 'run-1', 'jwt-token');
+assert.equal(unlocked.unlocked, true);
 
 console.log('validated the Command console API adapter');

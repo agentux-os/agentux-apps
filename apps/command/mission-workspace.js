@@ -1,6 +1,7 @@
 import { createMissionApi, orderedActivity, activityForEvent, runConnectionState, replayRunActivity, loadRunActivity, canDecideApproval, canCancelRun } from './mission.js';
 import { activityEntryFromEvent, buildActivityTree, orderedActivityEntries, renderActivityTree } from './activity.js';
 import { buildSonarModel, renderSonarView } from './sonar.js';
+import { renderSonarReportPanel } from './sonar-report.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -30,6 +31,7 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
   let activityView = 'tree';
   let sonarTimer = null;
   let sonar = { playing: false, speed: 10, playheadIndex: null, followLive: true, selectedTaskId: '', selectedSector: '', tab: 'highlights' };
+  let sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
 
   function stopSonarPlayback() {
     if (sonarTimer !== null) {
@@ -121,7 +123,35 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     typed = { state: 'idle', activities: [] };
     stopSonarPlayback();
     sonar = { playing: false, speed: 10, playheadIndex: null, followLive: true, selectedTaskId: '', selectedSector: '', tab: 'highlights' };
+    sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+    renderSonarReport();
     renderTyped(message);
+  }
+
+  function renderSonarReport() {
+    const el = $('mission-sonar-report');
+    if (el) el.innerHTML = renderSonarReportPanel(sonarReportState);
+  }
+
+  async function refreshSonarReport(organization, runId, generation) {
+    if (typeof api.sonarReport !== 'function') {
+      sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+      renderSonarReport();
+      return;
+    }
+    sonarReportState = { status: 'loading', report: null, error: '', unlocking: false };
+    renderSonarReport();
+    try {
+      const res = await api.sonarReport(organization, runId, 'full');
+      if (generation !== undefined && generation !== detailGeneration) return;
+      if (res.status === 200) sonarReportState = { status: 'unlocked', report: res.report, error: '', unlocking: false };
+      else if (res.status === 402) sonarReportState = { status: 'locked', report: res.report, error: '', unlocking: false };
+      else sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+    } catch (error) {
+      if (generation !== undefined && generation !== detailGeneration) return;
+      sonarReportState = { status: 'error', report: null, error: error.message, unlocking: false };
+    }
+    renderSonarReport();
   }
 
   const FRESHNESS = { fresh: 'node reporting', degraded: 'node reporting intermittently', stale: 'node not reporting: this may be out of date', unknown: 'node presence unknown' };
@@ -309,6 +339,7 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     typed = { state: 'loading', activities: [] };
     renderRun(run);
     renderTyped();
+    void refreshSonarReport(organization, run.runId, generation);
     $('activity-empty').textContent = 'Loading durable activity…';
     $('activity-notice').hidden = true;
     try {
@@ -539,6 +570,33 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     const id = nodeEl.dataset.sonarNode;
     sonar.selectedTaskId = sonar.selectedTaskId === id ? '' : id;
     renderTyped();
+  });
+  $('mission-sonar-report')?.addEventListener('submit', async (event) => {
+    const form = event.target.closest('[data-sonar-unlock-form]');
+    if (!form || !selected || typeof api.unlockSonarReport !== 'function') return;
+    event.preventDefault();
+    const token = form.elements.unlockToken?.value?.trim();
+    if (!token) return;
+    sonarReportState = { ...sonarReportState, unlocking: true, error: '' };
+    renderSonarReport();
+    try {
+      await api.unlockSonarReport(selected.organizationId, selected.runId, token);
+      await refreshSonarReport(selected.organizationId, selected.runId);
+    } catch (error) {
+      sonarReportState = { ...sonarReportState, unlocking: false, error: error.message };
+      renderSonarReport();
+    }
+  });
+  $('mission-sonar-report')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-sonar-download-cbom]');
+    if (!btn || !sonarReportState.report?.cbom) return;
+    const blob = new Blob([JSON.stringify(sonarReportState.report.cbom, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sonar-cbom-${selected?.runId || 'report'}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   window.addEventListener('online', () => { if (orgId()) void refresh({ keepSelection: true, quiet: true }); });
   window.addEventListener('offline', () => setStream('offline'));

@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { derivePublicKeyBase64Url, signUnlockToken, verifyUnlockToken } from './tokens.mjs';
+import { extractUnlockIntent, verifyStripeSignature } from './stripe.mjs';
+import { createBillingHandler } from './server.mjs';
+
+const { privateKey } = crypto.generateKeyPairSync('ed25519');
+const PRIVATE_PEM = privateKey.export({ type: 'pkcs8', format: 'pem' });
+const PUBLIC_B64 = derivePublicKeyBase64Url(PRIVATE_PEM);
+
+function signStripeHeader(rawBody, secret, ts = Math.floor(Date.now() / 1000)) {
+  const sig = crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');
+  return `t=${ts},v1=${sig}`;
+}
+
+test('Ed25519 unlock tokens sign and verify, and reject tamper/expiry/wrong-org', () => {
+  const now = 1_796_800_000;
+  const digest = 'a'.repeat(64);
+  const token = signUnlockToken({
+    privateKeyPem: PRIVATE_PEM,
+    org: 'acme',
+    run: 'run-42',
+    digest,
+    ref: 'pi_stripe_123',
+    minutes: 60,
+    nowSec: now
+  });
+
+  const verified = verifyUnlockToken({
+    publicKeyBase64Url: PUBLIC_B64,
+    token,
+    org: 'acme',
+    run: 'run-42',
+    digest,
+    nowSec: now + 30
+  });
+  assert.equal(verified.ref, 'pi_stripe_123');
+
+  assert.throws(
+    () => verifyUnlockToken({ publicKeyBase64Url: PUBLIC_B64, token, org: 'other', run: 'run-42', digest, nowSec: now }),
+    /organization/
+  );
+  assert.throws(
+    () => verifyUnlockToken({ publicKeyBase64Url: PUBLIC_B64, token, org: 'acme', run: 'run-42', digest, nowSec: now + 4000 }),
+    /expired/
+  );
+  const tampered = `${token.slice(0, -4)}AAAA`;
+  assert.throws(
+    () => verifyUnlockToken({ publicKeyBase64Url: PUBLIC_B64, token: tampered, org: 'acme', run: 'run-42', digest, nowSec: now }),
+    /signature/
+  );
+});
+
+test('Stripe webhook signature verification rejects invalid signature and stale timestamp', () => {
+  const secret = 'whsec_test_123';
+  const body = JSON.stringify({ id: 'evt_1', type: 'checkout.session.completed' });
+  const now = 1_796_800_000;
+  const header = signStripeHeader(body, secret, now);
+  assert.equal(verifyStripeSignature(body, header, secret, { nowSec: now }), true);
+
+  assert.throws(() => verifyStripeSignature(body, signStripeHeader(body, 'wrong', now), secret, { nowSec: now }), /Invalid/);
+  assert.throws(() => verifyStripeSignature(body, signStripeHeader(body, secret, now - 600), secret, { nowSec: now }), /tolerance/);
+});
+
+test('Billing HTTP handler creates checkout, processes paid webhook, and unlocks Command', async () => {
+  const secret = 'whsec_billing_test';
+  const digest = 'b'.repeat(64);
+  const unlockedCalls = [];
+
+  const mockFetch = async (url, init) => {
+    if (url === 'https://api.stripe.com/v1/checkout/sessions') {
+      return new Response(JSON.stringify({ id: 'cs_test_999', url: 'https://checkout.stripe.com/pay/cs_test_999' }), { status: 200 });
+    }
+    if (url === 'https://cmd.local/v1/organizations/acme/runs/run-99/sonar-report/unlock') {
+      unlockedCalls.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+      return new Response(JSON.stringify({ unlocked: true }), { status: 200 });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  const server = http.createServer(createBillingHandler({
+    stripeSecretKey: 'sk_test_123',
+    stripeWebhookSecret: secret,
+    signingKeyPem: PRIVATE_PEM,
+    commandUrl: 'https://cmd.local',
+    commandToken: 'cmd_tok_abc',
+    fetchImpl: mockFetch
+  }));
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const health = await fetch(`${baseUrl}/healthz`).then((r) => r.json());
+    assert.equal(health.ok, true);
+    assert.equal(health.publicKey, PUBLIC_B64);
+
+    const checkoutRes = await fetch(`${baseUrl}/v1/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org: 'acme', run: 'run-99', digest })
+    });
+    assert.equal(checkoutRes.status, 201);
+    const checkout = await checkoutRes.json();
+    assert.equal(checkout.sessionId, 'cs_test_999');
+
+    const event = {
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_999',
+          payment_status: 'paid',
+          payment_intent: 'pi_test_999',
+          metadata: { org: 'acme', run: 'run-99', digest }
+        }
+      }
+    };
+    assert.equal(extractUnlockIntent(event).ref, 'pi_test_999');
+
+    const rawEvent = JSON.stringify(event);
+    const hookRes = await fetch(`${baseUrl}/v1/webhooks/stripe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Stripe-Signature': signStripeHeader(rawEvent, secret)
+      },
+      body: rawEvent
+    });
+    assert.equal(hookRes.status, 200);
+    const hookBody = await hookRes.json();
+    assert.equal(hookBody.unlocked, true);
+    assert.equal(hookBody.commandUnlocked, true);
+
+    assert.equal(unlockedCalls.length, 1);
+    assert.equal(unlockedCalls[0].auth, 'Bearer cmd_tok_abc');
+    const tokenRes = await fetch(`${baseUrl}/v1/unlock-tokens/cs_test_999`).then((r) => r.json());
+    assert.equal(tokenRes.unlockToken, unlockedCalls[0].body.unlockToken);
+    assert.equal(verifyUnlockToken({
+      publicKeyBase64Url: PUBLIC_B64,
+      token: tokenRes.unlockToken,
+      org: 'acme',
+      run: 'run-99',
+      digest
+    }).ref, 'pi_test_999');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

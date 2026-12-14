@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { buildActivities, buildCbom, scanDirectory } from './scanner.mjs';
 import { ingestTrivyJson, probeTlsEndpoint } from './probes.mjs';
 import { buildSarifReport, computeScores, renderExecutiveReport } from './report.mjs';
+import { publishSonarReport } from './publish.mjs';
 
 function parseArgs(argv) {
   const opts = {
@@ -11,7 +12,11 @@ function parseArgs(argv) {
     mode: 'both',
     org: 'Target Environment',
     tlsTargets: [],
-    trivyFiles: []
+    trivyFiles: [],
+    publishUrl: '',
+    orgId: '',
+    runId: '',
+    token: process.env.AGENTUX_COMMAND_TOKEN || ''
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -20,8 +25,12 @@ function parseArgs(argv) {
     if (arg === '--org' && argv[i + 1]) { opts.org = argv[++i]; continue; }
     if (arg === '--tls-target' && argv[i + 1]) { opts.tlsTargets.push(argv[++i]); continue; }
     if (arg === '--trivy' && argv[i + 1]) { opts.trivyFiles.push(argv[++i]); continue; }
+    if (arg === '--publish-url' && argv[i + 1]) { opts.publishUrl = argv[++i]; continue; }
+    if (arg === '--org-id' && argv[i + 1]) { opts.orgId = argv[++i]; continue; }
+    if (arg === '--run-id' && argv[i + 1]) { opts.runId = argv[++i]; continue; }
+    if (arg === '--token' && argv[i + 1]) { opts.token = argv[++i]; continue; }
     if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name] [--tls-target host:port]... [--trivy path.json]...');
+      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name] [--tls-target host:port]... [--trivy path.json]... [--publish-url url --org-id org --run-id run --token tok]');
       process.exit(0);
     }
     if (!arg.startsWith('-') && !opts.targetDir) opts.targetDir = arg;
@@ -77,3 +86,18 @@ if (opts.mode === 'full' || opts.mode === 'both') {
 console.log(`AgentUX Sonar scanned ${scan.scannedFiles} files -> ${scan.findings.length} findings`);
 console.log(`Posture Score: ${scores.postureScore}/100 | PQC Readiness: ${scores.pqcReadinessScore}/100 | HNDL P0: ${scores.hndlCounts.p0}`);
 console.log(`Artifacts written to ${outPath}`);
+
+if (opts.publishUrl) {
+  if (!opts.orgId || !opts.runId) {
+    console.error('Error: --org-id and --run-id are required when --publish-url is set.');
+    process.exit(2);
+  }
+  const teaser = await publishSonarReport({
+    baseUrl: opts.publishUrl,
+    orgId: opts.orgId,
+    runId: opts.runId,
+    token: opts.token,
+    scan
+  });
+  console.log(`Published Sonar report to ${opts.publishUrl} (digest ${teaser.digestSha256 || 'n/a'})`);
+}
