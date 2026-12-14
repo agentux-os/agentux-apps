@@ -56,7 +56,13 @@ const messages = {
     'label.allAreas': 'All areas', 'label.allMissions': 'All missions', 'label.allStatuses': 'All statuses',
     'label.clear': 'Clear filters', 'label.queue': 'Pending approvals', 'label.floor': 'Nodes, agents and runs',
     'label.events': 'What is happening', 'label.edit': 'edit the organization', 'label.schedules': 'schedules',
-    'status.active': 'Active', 'status.waiting': 'Waiting', 'status.blocked': 'Blocked', 'status.complete': 'Complete', 'status.idle': 'Idle'
+    'status.active': 'Active', 'status.waiting': 'Waiting', 'status.blocked': 'Blocked', 'status.complete': 'Complete', 'status.idle': 'Idle',
+    'node.keysUnconfirmed': 'Command’s keys not confirmed',
+    'node.keysMismatch': 'holds other keys than Command’s',
+    'node.keysRefused': 'refused Command’s keys',
+    'node.signatureRefused': 'refused a command’s signature',
+    'node.clockNear': 'clock {offset} s off',
+    'node.clockBeyond': 'clock {offset} s off: refuses signed commands'
   },
   'pt-BR': {
     'state.loading': 'Carregando a organização do Command…',
@@ -111,7 +117,13 @@ const messages = {
     'label.allAreas': 'Todas as áreas', 'label.allMissions': 'Todas as missões', 'label.allStatuses': 'Todos os status',
     'label.clear': 'Limpar filtros', 'label.queue': 'Aprovações pendentes', 'label.floor': 'Nós, agentes e execuções',
     'label.events': 'O que está acontecendo', 'label.edit': 'editar a organização', 'label.schedules': 'agendamentos',
-    'status.active': 'Ativo', 'status.waiting': 'Aguardando', 'status.blocked': 'Bloqueado', 'status.complete': 'Concluído', 'status.idle': 'Ocioso'
+    'status.active': 'Ativo', 'status.waiting': 'Aguardando', 'status.blocked': 'Bloqueado', 'status.complete': 'Concluído', 'status.idle': 'Ocioso',
+    'node.keysUnconfirmed': 'chaves do Command não confirmadas',
+    'node.keysMismatch': 'tem outras chaves que não as do Command',
+    'node.keysRefused': 'recusou as chaves do Command',
+    'node.signatureRefused': 'recusou a assinatura de um comando',
+    'node.clockNear': 'relógio {offset} s fora',
+    'node.clockBeyond': 'relógio {offset} s fora: recusa comandos assinados'
   }
 };
 

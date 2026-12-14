@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decisionMessage, humanize, matches, officeModel, runStatus, stateMessage } from './model.js';
+import { decisionMessage, humanize, matches, nodeWarnings, officeModel, runStatus, stateMessage } from './model.js';
 
 /** A projection as AgentUX Command serves it (node events, a mission run, a gate). */
 const populated = {
@@ -52,6 +52,34 @@ test('a populated projection: floor, metrics, timeline and approvals', () => {
 
   assert.deepEqual(model.approvals.map((a) => [a.id, a.expired]), [['run-1-review-1', false], ['old', true]]);
   assert.match(model.approvals[0].detail, /human-required/);
+});
+
+test('nodes whose signed commands need an operator', () => {
+  const online = { status: 'online', presence: 'online', connected: true };
+  const texts = (node) => nodeWarnings(node).map((w) => [w.text, w.blocking]);
+  assert.deepEqual(texts(online), [], 'a node without signatures');
+  assert.deepEqual(texts({ ...online, commandTrust: { status: 'applied', confirmed: true, at: '2026-12-14T10:00:00Z' }, clockOffsetSeconds: 2, clockStatus: 'ok' }), []);
+  assert.deepEqual(texts({ ...online, commandTrust: { status: 'applied', confirmed: false } }), [['Command’s keys not confirmed', false]]);
+  assert.deepEqual(texts({ ...online, commandTrust: { status: 'mismatch' } }), [['holds other keys than Command’s', true]]);
+  assert.deepEqual(texts({ ...online, clockOffsetSeconds: 200, clockStatus: 'near_limit' }), [['clock +200 s off', false]]);
+  assert.deepEqual(texts({ ...online, clockOffsetSeconds: -75, clockStatus: 'beyond_limit' }), [['clock -75 s off: refuses signed commands', true]]);
+  // A refusal counts until the node takes Command's keys again.
+  const refused = { ...online, signatureRefusedAt: '2026-12-14T10:00:00Z' };
+  assert.deepEqual(texts({ ...refused, commandTrust: { status: 'applied', confirmed: true, at: '2026-12-14T09:00:00Z' } }), [['refused a command’s signature', true]]);
+  assert.deepEqual(texts({ ...refused, commandTrust: { status: 'applied', confirmed: true, at: '2026-12-14T11:00:00Z' } }), []);
+
+  const model = officeModel({ ...populated, nodes: [
+    { id: 'node-a', ...online, commandTrust: { status: 'applied', confirmed: false } },
+    { id: 'node-b', ...online, clockOffsetSeconds: 400, clockStatus: 'beyond_limit' },
+    { id: 'node-c', ...online }
+  ] });
+  const desk = (id) => model.desks.find((d) => d.id === id);
+  assert.equal(desk('node:node-a').status, 'active', 'unconfirmed keys still verify');
+  assert.match(desk('node:node-a').detail, /keys not confirmed/);
+  assert.equal(desk('node:node-b').status, 'blocked', 'it refuses every signed command');
+  assert.deepEqual(desk('node:node-b').warnings, ['clock +400 s off: refuses signed commands']);
+  assert.deepEqual(desk('node:node-c').warnings, []);
+  assert.equal(model.metrics.healthyNodes, '2/3');
 });
 
 test('an empty projection shows nothing, without failing', () => {
