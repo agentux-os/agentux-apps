@@ -370,3 +370,43 @@ test('renderExecutiveReport teaser embeds Document SHA-256 and /v1/pay form when
   );
   assert.match(htmlFallback, /href="\/report-full\.html"/);
 });
+
+test('verifyLocalUnlockToken validates Ed25519 unlock tokens offline and rejects mismatches', async () => {
+  const crypto = await import('node:crypto');
+  const { computeReportDigest, verifyLocalUnlockToken } = await import('./unlock.mjs');
+  const { derivePublicKeyBase64Url, signUnlockToken } = await import('../sonar-billing/tokens.mjs');
+
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const pubB64 = derivePublicKeyBase64Url(privPem);
+  const findings = [{ findingId: 'f-1', severity: 'high' }];
+  const cbom = { bomFormat: 'CycloneDX' };
+  const digest = computeReportDigest(findings, cbom);
+  const now = 1_796_800_000;
+
+  const token = signUnlockToken({
+    privateKeyPem: privPem,
+    org: 'acme',
+    run: 'latest',
+    digest,
+    ref: 'pi_local_1',
+    minutes: 30,
+    nowSec: now
+  });
+
+  const ok = verifyLocalUnlockToken({ token, org: 'acme', run: 'latest', digest, publicKeys: pubB64, nowSec: now + 60 });
+  assert.equal(ok.ref, 'pi_local_1');
+
+  assert.throws(
+    () => verifyLocalUnlockToken({ token, org: 'acme', run: 'latest', digest: '0'.repeat(64), publicKeys: pubB64, nowSec: now }),
+    /document digest/
+  );
+  assert.throws(
+    () => verifyLocalUnlockToken({ token: `${token.slice(0, -3)}AAA`, org: 'acme', run: 'latest', digest, publicKeys: pubB64, nowSec: now }),
+    /signature/
+  );
+  assert.throws(
+    () => verifyLocalUnlockToken({ token, org: 'acme', run: 'latest', digest, publicKeys: pubB64, nowSec: now + 3600 }),
+    /expired/
+  );
+});

@@ -10,6 +10,9 @@ Zero-dependency Node.js 22+ Stripe Checkout + Ed25519 (`EdDSA`) unlock token iss
 | `STRIPE_SECRET_KEY` | Stripe secret API key (`sk_live_...` or `sk_test_...`) |
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret (`whsec_...`) |
 | `STRIPE_PRICE_ID` | Optional Stripe Price ID (falls back to `SONAR_REPORT_PRICE_CENTS` + `SONAR_REPORT_CURRENCY`) |
+| `STRIPE_SUBSCRIPTION_PRICE_ID` | Optional recurring Stripe Price ID for Pro/Enterprise org subscriptions |
+| `SUBSCRIPTION_API_TOKEN` | Bearer token protecting `POST /v1/subscriptions/unlock` |
+| `SUBSCRIPTION_STORE_FILE` | Optional JSON file path to persist organization subscription states |
 | `SONAR_REPORT_PRICE_CENTS` | Default price in cents when `STRIPE_PRICE_ID` is unset (default `4900`) |
 | `COMMAND_URL` | Optional `agentux-command` base URL for automatic unlock push on payment |
 | `COMMAND_TOKEN` | Bearer token with `organization.publish` for `COMMAND_URL` |
@@ -27,6 +30,8 @@ Zero-dependency Node.js 22+ Stripe Checkout + Ed25519 (`EdDSA`) unlock token iss
 - `GET /healthz` — Returns `{ ok: true, publicKey }` where `publicKey` is the base64url Ed25519 key for `AGENTUX_COMMAND_SONAR_UNLOCK_KEYS`.
 - `GET /v1/pay?org=...&run=...&digest=...&email=...` — Creates a Stripe Checkout Session bound to `digest` and redirects (`303`) to Stripe (used by `report-teaser.html`).
 - `POST /v1/checkout` — Creates a Stripe Checkout Session for `{ org, run, digest }`.
+- `POST /v1/subscriptions/checkout` — Creates a recurring Stripe Subscription Checkout Session for `{ org, email? }`.
+- `POST /v1/subscriptions/unlock` — Issues an Ed25519 unlock JWT for `{ org, run, digest }` if the organization has an active subscription (requires `Authorization: Bearer $SUBSCRIPTION_API_TOKEN`).
 - `POST /v1/webhooks/stripe` — Verifies `Stripe-Signature`, mints the Ed25519 unlock JWT, and optionally unlocks the report in `agentux-command`.
 - `GET /v1/unlock-tokens/:sessionId` — Returns the issued unlock token for a paid Checkout Session.
 

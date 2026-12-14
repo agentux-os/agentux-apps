@@ -135,3 +135,92 @@ export function extractUnlockIntent(event) {
     customerEmail: session.customer_details?.email || session.customer_email || ''
   };
 }
+
+/**
+ * Creates a Stripe Checkout Session in `subscription` mode for an organization.
+ */
+export async function createSubscriptionCheckoutSession({
+  apiKey,
+  priceId,
+  org,
+  customerEmail = '',
+  successUrl,
+  cancelUrl,
+  fetchImpl = fetch
+}) {
+  if (!apiKey) throw new Error('STRIPE_SECRET_KEY is required');
+  if (!priceId) throw new Error('STRIPE_SUBSCRIPTION_PRICE_ID is required');
+  if (!org) throw new Error('org is required');
+  if (!successUrl || !cancelUrl) throw new Error('successUrl and cancelUrl are required');
+
+  const params = new URLSearchParams();
+  params.set('mode', 'subscription');
+  params.set('success_url', successUrl);
+  params.set('cancel_url', cancelUrl);
+  params.set('client_reference_id', org);
+  params.set('metadata[org]', org);
+  params.set('subscription_data[metadata][org]', org);
+  params.set('line_items[0][price]', priceId);
+  params.set('line_items[0][quantity]', '1');
+  if (customerEmail && String(customerEmail).trim()) {
+    params.set('customer_email', String(customerEmail).trim());
+  }
+
+  const response = await fetchImpl('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/x-www-form-urlencoded'
+    },
+    body: params.toString()
+  });
+
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body?.error?.message || `Stripe Subscription Checkout failed with HTTP ${response.status}`);
+  }
+  return {
+    sessionId: body.id,
+    checkoutUrl: body.url
+  };
+}
+
+/**
+ * Extracts organization subscription state updates from Stripe webhook events.
+ */
+export function extractSubscriptionUpdate(event) {
+  if (!event || !event.data?.object) return null;
+  const obj = event.data.object;
+
+  if (event.type === 'checkout.session.completed' && obj.mode === 'subscription') {
+    if (obj.payment_status !== 'paid') return null;
+    const org = obj.metadata?.org || obj.client_reference_id;
+    if (!org) return null;
+    return {
+      org,
+      subscriptionId: obj.subscription || obj.id,
+      customerId: obj.customer || '',
+      status: 'active',
+      active: true
+    };
+  }
+
+  if (
+    event.type === 'customer.subscription.created' ||
+    event.type === 'customer.subscription.updated' ||
+    event.type === 'customer.subscription.deleted'
+  ) {
+    const org = obj.metadata?.org;
+    if (!org) return null;
+    const status = event.type === 'customer.subscription.deleted' ? 'canceled' : String(obj.status || 'incomplete');
+    return {
+      org,
+      subscriptionId: obj.id,
+      customerId: obj.customer || '',
+      status,
+      active: status === 'active' || status === 'trialing'
+    };
+  }
+
+  return null;
+}
