@@ -351,3 +351,22 @@ test('publishSonarReport sends PUT payload with bearer token and returns teaser'
   assert.equal(calls[0].headers.Authorization, 'Bearer tok-xyz');
   assert.equal(calls[0].body.scannedFiles, 12);
 });
+
+test('renderExecutiveReport teaser embeds Document SHA-256 and /v1/pay form when billingUrl is provided', () => {
+  const htmlWithPay = renderExecutiveReport(
+    { findings: [{ findingId: 'f-1', severity: 'high', title: 'RSA-2048' }], cbom: { bomFormat: 'CycloneDX' } },
+    { mode: 'teaser', organization: 'Acme', billingUrl: 'https://billing.example.invalid/', orgId: 'acme', runId: 'run-42' }
+  );
+  assert.match(htmlWithPay, /Document SHA-256:/);
+  assert.match(htmlWithPay, /action="https:\/\/billing\.example\.invalid\/v1\/pay"/);
+  assert.match(htmlWithPay, /name="org" value="acme"/);
+  assert.match(htmlWithPay, /name="run" value="run-42"/);
+  assert.match(htmlWithPay, /name="digest" value="[a-f0-9]{64}"/);
+  assert.match(htmlWithPay, /type="email" name="email"/);
+
+  const htmlFallback = renderExecutiveReport(
+    { findings: [{ findingId: 'f-1', severity: 'high', title: 'RSA-2048' }], cbom: { bomFormat: 'CycloneDX' } },
+    { mode: 'teaser', organization: 'Acme' }
+  );
+  assert.match(htmlFallback, /href="\/report-full\.html"/);
+});

@@ -16,7 +16,8 @@ function parseArgs(argv) {
     publishUrl: '',
     orgId: '',
     runId: '',
-    token: process.env.AGENTUX_COMMAND_TOKEN || ''
+    token: process.env.AGENTUX_COMMAND_TOKEN || '',
+    billingUrl: process.env.AGENTUX_BILLING_URL || ''
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -29,8 +30,9 @@ function parseArgs(argv) {
     if (arg === '--org-id' && argv[i + 1]) { opts.orgId = argv[++i]; continue; }
     if (arg === '--run-id' && argv[i + 1]) { opts.runId = argv[++i]; continue; }
     if (arg === '--token' && argv[i + 1]) { opts.token = argv[++i]; continue; }
+    if (arg === '--billing-url' && argv[i + 1]) { opts.billingUrl = argv[++i]; continue; }
     if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name] [--tls-target host:port]... [--trivy path.json]... [--publish-url url --org-id org --run-id run --token tok]');
+      console.log('Usage: node packages/sonar-audit/cli.mjs <targetDir> [--out dir] [--mode teaser|full|both] [--org name] [--tls-target host:port]... [--trivy path.json]... [--publish-url url --org-id org --run-id run --token tok] [--billing-url url]');
       process.exit(0);
     }
     if (!arg.startsWith('-') && !opts.targetDir) opts.targetDir = arg;
@@ -77,7 +79,13 @@ await writeFile(join(outPath, 'activity.v1.json'), JSON.stringify(scan.activitie
 await writeFile(join(outPath, 'report.sarif.json'), JSON.stringify(buildSarifReport(scan), null, 2));
 
 if (opts.mode === 'teaser' || opts.mode === 'both') {
-  await writeFile(join(outPath, 'report-teaser.html'), renderExecutiveReport(scan, { mode: 'teaser', organization: opts.org }));
+  await writeFile(join(outPath, 'report-teaser.html'), renderExecutiveReport(scan, {
+    mode: 'teaser',
+    organization: opts.org,
+    billingUrl: opts.billingUrl,
+    orgId: opts.orgId || opts.org,
+    runId: opts.runId || 'latest'
+  }));
 }
 if (opts.mode === 'full' || opts.mode === 'both') {
   await writeFile(join(outPath, 'report-full.html'), renderExecutiveReport(scan, { mode: 'full', organization: opts.org }));

@@ -3,10 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createCheckoutSession, extractUnlockIntent, verifyStripeSignature } from './stripe.mjs';
 import { derivePublicKeyBase64Url, signUnlockToken } from './tokens.mjs';
+import { sendUnlockEmail } from './email.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function sendJson(res, status, body, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
@@ -98,6 +100,12 @@ export function createBillingHandler(config = {}) {
     tokenTtlMs = Number(process.env.TOKEN_TTL_MS || 3600_000),
     singleUseClaim = config.singleUseClaim ?? true,
     exposeUnlockTokens = config.exposeUnlockTokens ?? ((process.env.EXPOSE_UNLOCK_TOKENS ?? 'true') !== 'false'),
+    emailProvider = process.env.EMAIL_PROVIDER || '',
+    resendApiKey = process.env.RESEND_API_KEY || '',
+    emailWebhookUrl = process.env.EMAIL_WEBHOOK_URL || '',
+    emailWebhookToken = process.env.EMAIL_WEBHOOK_TOKEN || '',
+    emailFrom = process.env.EMAIL_FROM || 'AgentUX Sonar <sonar@agentux.dev>',
+    consoleUrl = process.env.CONSOLE_URL || '',
     fetchImpl = fetch
   } = config;
 
@@ -132,6 +140,38 @@ export function createBillingHandler(config = {}) {
     try {
       if (req.method === 'GET' && path === '/healthz') {
         return reply(res, 200, { ok: true, publicKey });
+      }
+
+      if (req.method === 'GET' && path === '/v1/pay') {
+        const org = url.searchParams.get('org') || '';
+        const run = url.searchParams.get('run') || '';
+        const digest = url.searchParams.get('digest') || '';
+        const email = (url.searchParams.get('email') || '').trim();
+        if (!ID_PATTERN.test(org) || !ID_PATTERN.test(run)) {
+          return reply(res, 400, { error: 'org and run must be 1..128 characters of [A-Za-z0-9._-]' });
+        }
+        if (!SHA256_PATTERN.test(digest)) {
+          return reply(res, 400, { error: 'digest must be a 64-character SHA-256 hex string' });
+        }
+        if (email && !EMAIL_PATTERN.test(email)) {
+          return reply(res, 400, { error: 'invalid email address' });
+        }
+        const session = await createCheckoutSession({
+          apiKey: stripeSecretKey,
+          priceId: stripePriceId,
+          amountCents,
+          currency,
+          org,
+          run,
+          digest,
+          customerEmail: email,
+          successUrl: defaultSuccessUrl,
+          cancelUrl: defaultCancelUrl,
+          fetchImpl
+        });
+        res.writeHead(303, { ...baseHeaders, Location: session.checkoutUrl });
+        res.end();
+        return;
       }
 
       if (req.method === 'POST' && path === '/v1/checkout') {
@@ -224,10 +264,31 @@ export function createBillingHandler(config = {}) {
           commandUnlocked = true;
         }
 
+        let emailSent = false;
+        if (intent.customerEmail && (resendApiKey || emailWebhookUrl)) {
+          const mailRes = await sendUnlockEmail({
+            provider: emailProvider,
+            resendApiKey,
+            emailWebhookUrl,
+            emailWebhookToken,
+            from: emailFrom,
+            to: intent.customerEmail,
+            org: intent.org,
+            run: intent.run,
+            digest: intent.digest,
+            unlockToken,
+            ref: intent.ref,
+            consoleUrl,
+            fetchImpl
+          });
+          emailSent = Boolean(mailRes.sent);
+        }
+
         return reply(res, 200, {
           received: true,
           unlocked: true,
           commandUnlocked,
+          emailSent,
           sessionId: intent.sessionId
         });
       }
