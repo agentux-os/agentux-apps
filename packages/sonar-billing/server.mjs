@@ -4,8 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { createCheckoutSession, extractUnlockIntent, verifyStripeSignature } from './stripe.mjs';
 import { derivePublicKeyBase64Url, signUnlockToken } from './tokens.mjs';
 
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+function sendJson(res, status, body, corsHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -37,6 +37,7 @@ export function createBillingHandler(config = {}) {
     defaultSuccessUrl = process.env.CHECKOUT_SUCCESS_URL || 'https://command.example.invalid/console/?session_id={CHECKOUT_SESSION_ID}',
     defaultCancelUrl = process.env.CHECKOUT_CANCEL_URL || 'https://command.example.invalid/console/',
     tokenStoreFile = process.env.TOKEN_STORE_FILE || '',
+    corsOrigin = process.env.CORS_ORIGIN || '*',
     fetchImpl = fetch
   } = config;
 
@@ -45,14 +46,26 @@ export function createBillingHandler(config = {}) {
   }
   const publicKey = derivePublicKeyBase64Url(signingKeyPem);
   const tokens = new Map();
+  const corsHeaders = {
+    'Access-Control-Allow-Origin': corsOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+  };
+  const reply = (res, status, body) => sendJson(res, status, body, corsHeaders);
 
   return async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const path = url.pathname;
 
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+
     try {
       if (req.method === 'GET' && path === '/healthz') {
-        return sendJson(res, 200, { ok: true, publicKey });
+        return reply(res, 200, { ok: true, publicKey });
       }
 
       if (req.method === 'POST' && path === '/v1/checkout') {
@@ -61,11 +74,11 @@ export function createBillingHandler(config = {}) {
         try {
           input = JSON.parse(raw || '{}');
         } catch {
-          return sendJson(res, 400, { error: 'invalid JSON body' });
+          return reply(res, 400, { error: 'invalid JSON body' });
         }
         const { org, run, digest, successUrl, cancelUrl } = input;
         if (!org || !run || !digest) {
-          return sendJson(res, 400, { error: 'org, run, and digest are required' });
+          return reply(res, 400, { error: 'org, run, and digest are required' });
         }
         const session = await createCheckoutSession({
           apiKey: stripeSecretKey,
@@ -79,7 +92,7 @@ export function createBillingHandler(config = {}) {
           cancelUrl: cancelUrl || defaultCancelUrl,
           fetchImpl
         });
-        return sendJson(res, 201, session);
+        return reply(res, 201, session);
       }
 
       if (req.method === 'POST' && path === '/v1/webhooks/stripe') {
@@ -88,13 +101,13 @@ export function createBillingHandler(config = {}) {
         try {
           verifyStripeSignature(raw, sig, stripeWebhookSecret);
         } catch (err) {
-          return sendJson(res, 400, { error: err.message });
+          return reply(res, 400, { error: err.message });
         }
 
         const event = JSON.parse(raw);
         const intent = extractUnlockIntent(event);
         if (!intent) {
-          return sendJson(res, 200, { received: true, unlocked: false });
+          return reply(res, 200, { received: true, unlocked: false });
         }
 
         const unlockToken = signUnlockToken({
@@ -127,12 +140,12 @@ export function createBillingHandler(config = {}) {
           });
           if (!cmdRes.ok) {
             const errText = await cmdRes.text().catch(() => '');
-            return sendJson(res, 502, { error: `Command unlock failed (${cmdRes.status}): ${errText}` });
+            return reply(res, 502, { error: `Command unlock failed (${cmdRes.status}): ${errText}` });
           }
           commandUnlocked = true;
         }
 
-        return sendJson(res, 200, {
+        return reply(res, 200, {
           received: true,
           unlocked: true,
           commandUnlocked,
@@ -144,14 +157,14 @@ export function createBillingHandler(config = {}) {
         const sessionId = decodeURIComponent(path.slice('/v1/unlock-tokens/'.length));
         const record = tokens.get(sessionId);
         if (!record) {
-          return sendJson(res, 404, { error: 'unlock token not found for session' });
+          return reply(res, 404, { error: 'unlock token not found for session' });
         }
-        return sendJson(res, 200, record);
+        return reply(res, 200, record);
       }
 
-      return sendJson(res, 404, { error: 'not found' });
+      return reply(res, 404, { error: 'not found' });
     } catch (err) {
-      return sendJson(res, 500, { error: err.message });
+      return reply(res, 500, { error: err.message });
     }
   };
 }

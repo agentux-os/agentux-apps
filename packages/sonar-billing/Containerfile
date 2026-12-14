@@ -1,0 +1,9 @@
+FROM docker.io/library/node:22-alpine
+WORKDIR /app
+COPY packages/sonar-billing/*.mjs /app/
+USER node
+ENV HOST=0.0.0.0 \
+    PORT=8787
+EXPOSE 8787
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
+ENTRYPOINT ["node", "/app/server.mjs"]
