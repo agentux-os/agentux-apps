@@ -13,6 +13,9 @@ Zero-dependency Node.js 22+ Stripe Checkout + Ed25519 (`EdDSA`) unlock token iss
 | `SONAR_REPORT_PRICE_CENTS` | Default price in cents when `STRIPE_PRICE_ID` is unset (default `4900`) |
 | `COMMAND_URL` | Optional `agentux-command` base URL for automatic unlock push on payment |
 | `COMMAND_TOKEN` | Bearer token with `organization.publish` for `COMMAND_URL` |
+| `CORS_ORIGIN` | Allowed Console origin for CORS (unset disables cross-origin access) |
+| `ALLOWED_REDIRECT_ORIGINS` | Comma-separated origins allowed for `successUrl`/`cancelUrl` (prevents open redirects) |
+| `EXPOSE_UNLOCK_TOKENS` | Set `false` to disable `GET /v1/unlock-tokens/:sessionId` when using server-to-server unlock only |
 | `PORT` / `HOST` | Listen port (default `8787`) and host (default `127.0.0.1`) |
 
 ## Endpoints
