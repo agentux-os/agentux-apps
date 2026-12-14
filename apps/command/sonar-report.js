@@ -43,11 +43,15 @@ export function renderSonarReportPanel(state = { status: 'none' }) {
   const findings = Array.isArray(report.findings) ? report.findings : [];
 
   if (state.status === 'locked') {
+    const checkoutButton = state.billingUrl
+      ? `<button type="button" data-sonar-checkout-btn ${state.checkingOut || state.unlocking ? 'disabled' : ''}>${state.checkingOut ? 'Redirecting to Stripe…' : 'Pay &amp; unlock via Stripe'}</button>`
+      : '';
     return `<div class="sonar-report-banner sonar-report-locked">
         <div>
           <strong>Executive Snapshot (Locked · HTTP 402)</strong>
           <p class="subtle">Exact targets, remediation playbooks, and the CycloneDX CBOM require an unlock token for digest <code>${esc(report.digestSha256 || '—')}</code>.</p>
         </div>
+        ${checkoutButton}
       </div>
       ${kpiStrip(report)}
       ${findings.length ? `<div class="sonar-report-table-wrap"><table class="sonar-report-table"><thead><tr><th>Severity</th><th>Sector</th><th>Finding</th><th>Target</th></tr></thead><tbody>${findings.map((f) => renderFindingRow(f, false)).join('')}</tbody></table></div>` : '<p class="subtle">Zero findings in this snapshot.</p>'}

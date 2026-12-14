@@ -94,9 +94,16 @@ test('Billing HTTP handler creates checkout, processes paid webhook, and unlocks
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const health = await fetch(`${baseUrl}/healthz`).then((r) => r.json());
+    const healthRes = await fetch(`${baseUrl}/healthz`);
+    assert.equal(healthRes.headers.get('access-control-allow-origin'), '*');
+    const health = await healthRes.json();
     assert.equal(health.ok, true);
     assert.equal(health.publicKey, PUBLIC_B64);
+
+    const preflight = await fetch(`${baseUrl}/v1/checkout`, { method: 'OPTIONS' });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+    assert.match(preflight.headers.get('access-control-allow-methods'), /POST/);
 
     const checkoutRes = await fetch(`${baseUrl}/v1/checkout`, {
       method: 'POST',

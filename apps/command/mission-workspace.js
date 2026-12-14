@@ -31,7 +31,19 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
   let activityView = 'tree';
   let sonarTimer = null;
   let sonar = { playing: false, speed: 10, playheadIndex: null, followLive: true, selectedTaskId: '', selectedSector: '', tab: 'highlights' };
-  let sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+  const resolveBillingUrl = () => {
+    try {
+      const fromQuery = new URLSearchParams(window.location.search).get('billing_url');
+      if (fromQuery) {
+        sessionStorage.setItem('agentux_sonar_billing_url', fromQuery);
+        return fromQuery.replace(/\/+$/, '');
+      }
+      const stored = sessionStorage.getItem('agentux_sonar_billing_url');
+      if (stored) return stored.replace(/\/+$/, '');
+    } catch { /* ignore storage/location errors */ }
+    return String(config.billingUrl || '').replace(/\/+$/, '');
+  };
+  let sonarReportState = { status: 'none', report: null, error: '', unlocking: false, checkingOut: false, billingUrl: resolveBillingUrl() };
 
   function stopSonarPlayback() {
     if (sonarTimer !== null) {
@@ -123,7 +135,7 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     typed = { state: 'idle', activities: [] };
     stopSonarPlayback();
     sonar = { playing: false, speed: 10, playheadIndex: null, followLive: true, selectedTaskId: '', selectedSector: '', tab: 'highlights' };
-    sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+    sonarReportState = { status: 'none', report: null, error: '', unlocking: false, checkingOut: false, billingUrl: resolveBillingUrl() };
     renderSonarReport();
     renderTyped(message);
   }
@@ -133,23 +145,46 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
     if (el) el.innerHTML = renderSonarReportPanel(sonarReportState);
   }
 
+  async function claimReturningCheckout(organization, runId) {
+    const billingUrl = resolveBillingUrl();
+    if (!billingUrl || typeof api.unlockSonarReport !== 'function') return;
+    let params;
+    try { params = new URLSearchParams(window.location.search); } catch { return; }
+    const sessionId = params.get('sonar_session');
+    const qOrg = params.get('sonar_org');
+    const qRun = params.get('sonar_run');
+    if (!sessionId || (qOrg && qOrg !== organization) || (qRun && qRun !== runId)) return;
+    const res = await fetch(`${billingUrl}/v1/unlock-tokens/${encodeURIComponent(sessionId)}`);
+    if (!res.ok) return;
+    const { unlockToken } = await res.json();
+    if (!unlockToken) return;
+    await api.unlockSonarReport(organization, runId, unlockToken);
+    params.delete('sonar_session');
+    params.delete('sonar_org');
+    params.delete('sonar_run');
+    const clean = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', clean);
+  }
+
   async function refreshSonarReport(organization, runId, generation) {
+    const billingUrl = resolveBillingUrl();
     if (typeof api.sonarReport !== 'function') {
-      sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+      sonarReportState = { status: 'none', report: null, error: '', unlocking: false, checkingOut: false, billingUrl };
       renderSonarReport();
       return;
     }
-    sonarReportState = { status: 'loading', report: null, error: '', unlocking: false };
+    sonarReportState = { status: 'loading', report: null, error: '', unlocking: false, checkingOut: false, billingUrl };
     renderSonarReport();
     try {
+      await claimReturningCheckout(organization, runId).catch(() => {});
       const res = await api.sonarReport(organization, runId, 'full');
       if (generation !== undefined && generation !== detailGeneration) return;
-      if (res.status === 200) sonarReportState = { status: 'unlocked', report: res.report, error: '', unlocking: false };
-      else if (res.status === 402) sonarReportState = { status: 'locked', report: res.report, error: '', unlocking: false };
-      else sonarReportState = { status: 'none', report: null, error: '', unlocking: false };
+      if (res.status === 200) sonarReportState = { status: 'unlocked', report: res.report, error: '', unlocking: false, checkingOut: false, billingUrl };
+      else if (res.status === 402) sonarReportState = { status: 'locked', report: res.report, error: '', unlocking: false, checkingOut: false, billingUrl };
+      else sonarReportState = { status: 'none', report: null, error: '', unlocking: false, checkingOut: false, billingUrl };
     } catch (error) {
       if (generation !== undefined && generation !== detailGeneration) return;
-      sonarReportState = { status: 'error', report: null, error: error.message, unlocking: false };
+      sonarReportState = { status: 'error', report: null, error: error.message, unlocking: false, checkingOut: false, billingUrl };
     }
     renderSonarReport();
   }
@@ -587,7 +622,40 @@ export function mountMissionWorkspace({ api = createMissionApi(), config = {}, g
       renderSonarReport();
     }
   });
-  $('mission-sonar-report')?.addEventListener('click', (event) => {
+  $('mission-sonar-report')?.addEventListener('click', async (event) => {
+    const checkoutBtn = event.target.closest('[data-sonar-checkout-btn]');
+    if (checkoutBtn && selected && sonarReportState.report?.digestSha256) {
+      const billingUrl = resolveBillingUrl();
+      if (!billingUrl) return;
+      sonarReportState = { ...sonarReportState, checkingOut: true, error: '' };
+      renderSonarReport();
+      try {
+        const ret = new URL(window.location.href);
+        ret.searchParams.set('sonar_org', selected.organizationId);
+        ret.searchParams.set('sonar_run', selected.runId);
+        const cancelUrl = ret.toString();
+        ret.searchParams.set('sonar_session', '{CHECKOUT_SESSION_ID}');
+        const successUrl = ret.toString().replace(encodeURIComponent('{CHECKOUT_SESSION_ID}'), '{CHECKOUT_SESSION_ID}');
+        const res = await fetch(`${billingUrl}/v1/checkout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            org: selected.organizationId,
+            run: selected.runId,
+            digest: sonarReportState.report.digestSha256,
+            successUrl,
+            cancelUrl
+          })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.checkoutUrl) throw new Error(body.error || `Checkout failed (${res.status})`);
+        window.location.assign(body.checkoutUrl);
+      } catch (error) {
+        sonarReportState = { ...sonarReportState, checkingOut: false, error: error.message };
+        renderSonarReport();
+      }
+      return;
+    }
     const btn = event.target.closest('[data-sonar-download-cbom]');
     if (!btn || !sonarReportState.report?.cbom) return;
     const blob = new Blob([JSON.stringify(sonarReportState.report.cbom, null, 2)], { type: 'application/json' });

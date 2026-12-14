@@ -18,7 +18,23 @@ assert.match(lockedHtml, /Executive Snapshot \(Locked/);
 assert.match(lockedHtml, /72\/100/);
 assert.match(lockedHtml, /data-sonar-unlock-form/);
 assert.match(lockedHtml, /Redacted until unlocked/);
+assert.doesNotMatch(lockedHtml, /data-sonar-checkout-btn/);
 assert.doesNotMatch(lockedHtml, /<script>/);
+
+const checkoutHtml = renderSonarReportPanel({
+  status: 'locked',
+  billingUrl: 'https://billing.example.invalid',
+  report: {
+    postureScore: 72,
+    pqcReadinessScore: 55,
+    hndlP0: 2,
+    findingsCount: 1,
+    digestSha256: 'deadbeef',
+    findings: []
+  }
+});
+assert.match(checkoutHtml, /data-sonar-checkout-btn/);
+assert.match(checkoutHtml, /Pay &amp; unlock via Stripe/);
 
 const unlockedHtml = renderSonarReportPanel({
   status: 'unlocked',
