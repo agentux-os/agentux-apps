@@ -190,6 +190,7 @@ export function createFixtureApi() {
     enrollments: async () => structuredClone(enrollments),
     issueTokens: async (input) => ({
       instanceId: 'cmd-fixture000000000',
+      nodeUrl: 'https://command.example.org',
       tokens: Array.from({ length: input.count || 1 }, (_, i) => {
         const token = `auxe1_cmd-fixture000000000_${String(i).padStart(64, '0')}`;
         return { token, expiresAt: now, ...(input.provision ? { provision: { version: 1, ...input.provision, command: { url: 'https://command.example.org', enrollmentToken: token } } } : {}) };
