@@ -55,6 +55,7 @@ assert.equal(nodeState({ status: 'pending_approval' }), 'pending_approval');
 // Tokens with provision files.
 const issued = await fixture.issueTokens({ organizationId: 'acme', count: 2, provision: { profile: 'node', user: 'dev' } });
 assert.equal(issued.tokens.length, 2);
+assert.equal(issued.nodeUrl, issued.tokens[0].provision.command.url, 'the address nodes enroll at');
 assert.equal(issued.tokens[1].provision.command.enrollmentToken, issued.tokens[1].token);
 
 // Sonar report teaser (402) and unlock.

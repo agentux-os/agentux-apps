@@ -16,14 +16,21 @@ export function runStatus(status) {
   }
 }
 
+/** Days left before a node's certificate expires: it renews with ten left. */
+const CERTIFICATE_WARN_DAYS = 7;
+
 /**
- * What needs an operator about a node's signed commands (agentux-protocol
- * ADR 0022), from what Command learnt: keys it has not confirmed, refused
- * or replaced, a signature it refused since it last took Command's keys,
- * and a clock drifting off Command's. `blocking` when it refuses Command's
- * commands.
+ * What needs an operator about a node, from what Command learnt:
+ * - its signed commands (agentux-protocol ADR 0022): keys it has not
+ *   confirmed, refused or replaced, a signature it refused since it last
+ *   took Command's keys, and a clock drifting off Command's;
+ * - its identity (agentux ADR 0031): a bearer credential where Command
+ *   issues certificates, and a certificate close to expiry or past it.
+ * `blocking` when it refuses Command's commands or Command refuses it.
+ * `context.certificates` is the projection's `nodeCertificates`.
  */
-export function nodeWarnings(node) {
+export function nodeWarnings(node, context = {}) {
+  const { certificates, now = Date.now() } = context;
   const warnings = [];
   const trust = node.commandTrust;
   if (trust?.status === 'applied' && trust.confirmed === false) warnings.push({ text: t('node.keysUnconfirmed'), blocking: false });
@@ -35,11 +42,19 @@ export function nodeWarnings(node) {
   const offset = node.clockOffsetSeconds > 0 ? `+${node.clockOffsetSeconds}` : String(node.clockOffsetSeconds);
   if (node.clockStatus === 'near_limit') warnings.push({ text: t('node.clockNear', { offset }), blocking: false });
   if (node.clockStatus === 'beyond_limit') warnings.push({ text: t('node.clockBeyond', { offset }), blocking: true });
+  if (certificates?.issued && node.authentication === 'credential') {
+    warnings.push(certificates.required
+      ? { text: t('node.credentialRefused'), blocking: true }
+      : { text: t('node.credential'), blocking: false });
+  }
+  const left = node.certificateNotAfter ? (Date.parse(node.certificateNotAfter) - now) / 86_400_000 : NaN;
+  if (left <= 0) warnings.push({ text: t('node.certificateExpired'), blocking: true });
+  else if (left < CERTIFICATE_WARN_DAYS) warnings.push({ text: t('node.certificateExpiring', { days: Math.ceil(left) }), blocking: false });
   return warnings;
 }
 
-function nodeStatus(node) {
-  if (node.presence === 'online' && nodeWarnings(node).some((w) => w.blocking)) return 'blocked';
+function nodeStatus(node, context) {
+  if (node.presence === 'online' && nodeWarnings(node, context).some((w) => w.blocking)) return 'blocked';
   if (node.presence === 'online') return node.status === 'pending_approval' ? 'waiting' : 'active';
   if (node.presence === 'degraded') return 'waiting';
   if (node.presence === 'offline') return 'blocked';
@@ -75,9 +90,10 @@ export function officeModel(projection) {
 
   const desks = [
     ...(projection.nodes || []).map((node) => {
-      const warnings = nodeWarnings(node).map((w) => w.text);
+      const context = { certificates: projection.nodeCertificates };
+      const warnings = nodeWarnings(node, context).map((w) => w.text);
       return {
-        id: `node:${node.id}`, name: node.name || node.id, kind: 'Node', status: nodeStatus(node),
+        id: `node:${node.id}`, name: node.name || node.id, kind: 'Node', status: nodeStatus(node, context),
         detail: [node.presence, node.connected === false ? 'not connected' : null, node.agentuxVersion, ...warnings].filter(Boolean).join(' · '),
         warnings, area: '', mission: ''
       };

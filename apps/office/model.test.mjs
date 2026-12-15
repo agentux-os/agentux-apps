@@ -82,6 +82,29 @@ test('nodes whose signed commands need an operator', () => {
   assert.equal(model.metrics.healthyNodes, '2/3');
 });
 
+test('nodes that do not prove who they are with a certificate', () => {
+  const online = { status: 'online', presence: 'online', connected: true };
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const texts = (node, certificates) => nodeWarnings(node, { certificates, now }).map((w) => [w.text, w.blocking]);
+  const credential = { ...online, authentication: 'credential' };
+  assert.deepEqual(texts(credential, undefined), [], 'nothing while Command issues no certificates');
+  assert.deepEqual(texts(credential, { issued: true, required: false }), [['connects with a credential, not a certificate', false]]);
+  assert.deepEqual(texts(credential, { issued: true, required: true }), [['connects with a credential, which the organization refuses', true]]);
+  const certified = (notAfter) => ({ ...online, authentication: 'certificate', certificateNotAfter: notAfter });
+  const issued = { issued: true, required: true };
+  assert.deepEqual(texts(certified('2027-01-10T00:00:00Z'), issued), [], 'renews with ten days left');
+  assert.deepEqual(texts(certified('2026-12-20T12:00:00Z'), issued), [['certificate expires in 6 days and was not renewed', false]]);
+  assert.deepEqual(texts(certified('2026-12-14T00:00:00Z'), issued), [['certificate expired: enroll the node again', true]]);
+
+  const model = officeModel({ ...populated, nodeCertificates: { issued: true, required: false }, nodes: [
+    { id: 'node-a', ...credential }, { id: 'node-b', ...online, authentication: 'certificate', certificateNotAfter: '2000-01-01T00:00:00Z' }
+  ] });
+  const desk = (id) => model.desks.find((d) => d.id === id);
+  assert.equal(desk('node:node-a').status, 'active');
+  assert.match(desk('node:node-a').detail, /credential/);
+  assert.equal(desk('node:node-b').status, 'blocked');
+});
+
 test('an empty projection shows nothing, without failing', () => {
   const model = officeModel({ ...populated, freshness: 'fresh', organization: {}, areas: [], missions: [], agents: [], nodes: [], runs: [], approvals: [], events: [] });
   assert.equal(model.organization, 'acme', 'the id when there is no name yet');

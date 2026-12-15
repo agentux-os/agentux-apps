@@ -281,9 +281,13 @@ $('token-form').addEventListener('submit', async (event) => {
   };
   try {
     const issued = await api.issueTokens(input);
+    // Where nodes reach Command (AGENTUX_COMMAND_NODE_URL), which may be
+    // another host name than this page's; older servers do not say.
+    const nodeUrl = issued.nodeUrl || location.origin;
     $('issued').innerHTML = issued.tokens.map((t, i) => `<div class="token"><code>${escape(t.token)}</code>
       ${t.provision ? `<button type="button" data-download="${i}">Download provision file</button>` : ''}
-      <small>valid until ${escape(new Date(t.expiresAt).toLocaleString())}; shown once</small></div>`).join('');
+      <small>valid until ${escape(new Date(t.expiresAt).toLocaleString())}; shown once. On the node:</small>
+      <code>AGENTUX_NODE_TOKEN=${escape(t.token)} aux node enroll ${escape(nodeUrl)}</code></div>`).join('');
     $('issued').onclick = (e) => {
       const i = e.target.dataset?.download;
       if (i === undefined) return;

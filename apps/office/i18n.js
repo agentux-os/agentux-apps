@@ -62,7 +62,11 @@ const messages = {
     'node.keysRefused': 'refused Command’s keys',
     'node.signatureRefused': 'refused a command’s signature',
     'node.clockNear': 'clock {offset} s off',
-    'node.clockBeyond': 'clock {offset} s off: refuses signed commands'
+    'node.clockBeyond': 'clock {offset} s off: refuses signed commands',
+    'node.credential': 'connects with a credential, not a certificate',
+    'node.credentialRefused': 'connects with a credential, which the organization refuses',
+    'node.certificateExpiring': 'certificate expires in {days} days and was not renewed',
+    'node.certificateExpired': 'certificate expired: enroll the node again'
   },
   'pt-BR': {
     'state.loading': 'Carregando a organização do Command…',
@@ -123,7 +127,11 @@ const messages = {
     'node.keysRefused': 'recusou as chaves do Command',
     'node.signatureRefused': 'recusou a assinatura de um comando',
     'node.clockNear': 'relógio {offset} s fora',
-    'node.clockBeyond': 'relógio {offset} s fora: recusa comandos assinados'
+    'node.clockBeyond': 'relógio {offset} s fora: recusa comandos assinados',
+    'node.credential': 'conecta com credencial, não com certificado',
+    'node.credentialRefused': 'conecta com credencial, que a organização recusa',
+    'node.certificateExpiring': 'certificado vence em {days} dias e não foi renovado',
+    'node.certificateExpired': 'certificado vencido: inscreva o nó de novo'
   }
 };
 
