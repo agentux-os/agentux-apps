@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { missionChoices, newestPublished, placementPreview, proposal, runInput, startError, stepText } from './intake.js';
+import { applyDraft, draftError, missionChoices, newestPublished, placementPreview, proposal, runInput, startError, stepText } from './intake.js';
 import { createCommandApi, createFixtureApi } from './api.js';
 
 const document = {
@@ -118,6 +118,39 @@ assert.deepEqual(JSON.parse(calls[1].options.body), { missionId: 'fix-login', re
 const fixture = createFixtureApi();
 const demo = (await fixture.definition('acme', newestPublished(await fixture.definitions('acme')))).document;
 assert.ok(missionChoices(demo, 'bug').find((c) => c.id === 'fix-bug').matches > 0);
+
+// Agent-assisted intake drafting (ADR 0028 option 1).
+const drafted = applyDraft({
+  nodeId: 'node-1',
+  status: 'drafted',
+  draft: { missionId: 'fix-login', prompt: 'Fix sign-in failure', repository: 'https://git.example.org/acme/app.git', title: 'Fix login', nodeId: 'node-1' }
+}, document);
+assert.equal(drafted.applied, true);
+assert.equal(drafted.missionId, 'fix-login');
+assert.deepEqual(drafted.fields, ['missionId', 'prompt', 'repository', 'title', 'nodeId']);
+assert.equal(applyDraft({ nodeId: 'node-1', status: 'drafted', draft: { missionId: 'unknown', prompt: 'X' } }, document).applied, false);
+assert.equal(applyDraft({ nodeId: 'node-1', status: 'drafted', draft: { missionId: 'no-flow', prompt: 'X' } }, document).applied, false);
+assert.equal(applyDraft({ nodeId: 'node-1', status: 'no_mission_fits', reason: 'Nothing fits' }, document).applied, false);
+assert.match(draftError({ status: 403 }), /not allowed/i);
+assert.match(draftError({ status: 429 }), /too many/i);
+assert.match(draftError({ status: 503, message: 'No designated node' }), /No designated node/);
+assert.match(draftError({ status: 504 }), /timed out/i);
+
+const draftCalls = [];
+const draftApi = createCommandApi({
+  fetchImpl: async (url, options) => {
+    draftCalls.push({ url, options });
+    return { ok: true, status: 200, json: async () => ({ nodeId: 'node-1', status: 'drafted', draft: { missionId: 'fix-login', prompt: 'Fix login' } }) };
+  }
+});
+const apiDraft = await draftApi.draftIntake('acme', 'login broken');
+assert.equal(apiDraft.status, 'drafted');
+assert.equal(draftCalls[0].url, '/v1/organizations/acme/intake/draft');
+assert.equal(draftCalls[0].options.method, 'POST');
+assert.deepEqual(JSON.parse(draftCalls[0].options.body), { goal: 'login broken' });
+
+assert.equal((await fixture.draftIntake('acme', 'Fix a reported bug')).status, 'drafted');
+assert.equal((await fixture.draftIntake('acme', 'Order office coffee')).status, 'no_mission_fits');
 assert.ok(missionChoices(demo).some((c) => !c.startable));
 await assert.rejects(() => fixture.startRun('acme', { missionId: 'fix-bug' }), /required/);
 assert.match((await fixture.startRun('acme', runInput({ missionId: 'fix-bug', ...input }))).runId, /^run-demo-/);

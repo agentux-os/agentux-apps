@@ -139,6 +139,60 @@ export function runInput({ missionId, repository, prompt, title, nodeId }) {
   };
 }
 
+/** What a refused draft means, for someone who is not a developer. */
+export function draftError(error) {
+  if (error?.status === 403) return 'You are not allowed to draft missions in this organization. You can still fill the form below.';
+  if (error?.status === 429) return 'Too many drafting requests right now. Wait a moment, or fill the form below.';
+  if (error?.status === 503) return `${error.message || 'No designated drafting node is available right now.'} You can still fill the form below.`;
+  if (error?.status === 504) return 'The drafting agent timed out. You can still fill the form below.';
+  return `Drafting is not available right now (${error?.message || 'request failed'}). You can still fill the form below.`;
+}
+
+/** Validates an agent draft against the organization's startable missions. */
+export function applyDraft(result, definition) {
+  if (!result || result.status !== 'drafted' || !result.draft) {
+    return {
+      applied: false,
+      nodeId: result?.nodeId || '',
+      fields: [],
+      reason: result?.reason || 'No defined mission fits this goal.',
+      notice: result?.reason || 'No defined mission fits this goal.'
+    };
+  }
+  const missionId = String(result.draft.missionId || '');
+  const hasMission = (definition?.missions || []).some((m) => m.id === missionId);
+  const hasWorkflow = (definition?.workflows || []).some((w) => w.mission_id === missionId && w.steps?.length);
+  if (!hasMission || !hasWorkflow) {
+    return {
+      applied: false,
+      nodeId: result.nodeId || '',
+      fields: [],
+      reason: `The drafting agent suggested "${missionId}", which is not a startable mission in this organization.`,
+      notice: `The drafting agent suggested "${missionId}", which is not a startable mission. Choose a mission manually below.`
+    };
+  }
+  const fields = ['missionId'];
+  const prompt = String(result.draft.prompt || '').trim();
+  if (prompt) fields.push('prompt');
+  const repository = String(result.draft.repository || '').trim();
+  if (repository) fields.push('repository');
+  const title = String(result.draft.title || '').trim();
+  if (title) fields.push('title');
+  const nodeIdSuggestion = String(result.draft.nodeId || '').trim();
+  if (nodeIdSuggestion) fields.push('nodeId');
+  return {
+    applied: true,
+    nodeId: result.nodeId || '',
+    fields,
+    missionId,
+    prompt,
+    repository,
+    title,
+    nodeIdSuggestion,
+    notice: `Drafted by ${result.nodeId || 'a designated node'}. Review and edit the fields below before starting.`
+  };
+}
+
 /** What a refused start means, for someone who is not a developer. */
 export function startError(error) {
   if (error.status === 403) return 'Command refused: you are not allowed to start missions in this organization. Ask an administrator for node.command.';
@@ -156,6 +210,8 @@ export function mountIntake({ api, config = {}, getNodes, getGrants, onStarted =
   const grantsOf = (org) => demo ? ['organization.read', 'node.command', 'approval.decide'] : (getGrants()[org] || getGrants()['*'] || []);
   let definition = null;
   let current = null;
+  let draftedBy = '';
+  const draftedFields = new Set();
 
   function organizations() {
     const fromConfig = [config.organizationId, ...(config.organizationIds || [])].filter(Boolean);
@@ -170,6 +226,44 @@ export function mountIntake({ api, config = {}, getNodes, getGrants, onStarted =
   function setStep(step) {
     for (const id of ['intake-step-goal', 'intake-step-details', 'intake-step-review']) $(id).hidden = id !== step;
     $(step).querySelector('h3')?.focus();
+  }
+
+  function draftStatus(text) {
+    const el = $('intake-draft-status');
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = !text;
+  }
+
+  function updateDraftMarkers() {
+    const controls = {
+      prompt: $('intake-prompt'),
+      repository: $('intake-repository'),
+      title: $('intake-title-input'),
+      nodeId: $('intake-node')
+    };
+    for (const [field, el] of Object.entries(controls)) {
+      if (!el) continue;
+      const marked = draftedFields.has(field);
+      el.classList.toggle('intake-agent-filled', marked);
+      const label = document.querySelector(`label[for="${el.id}"]`);
+      const existing = label?.querySelector('.intake-agent-tag');
+      if (marked && label && !existing) {
+        const tag = document.createElement('span');
+        tag.className = 'intake-agent-tag';
+        tag.textContent = `(drafted by ${draftedBy || 'agent'})`;
+        label.appendChild(tag);
+      } else if (!marked && existing) {
+        existing.remove();
+      }
+    }
+  }
+
+  function clearDraftMarkers() {
+    draftedBy = '';
+    draftedFields.clear();
+    updateDraftMarkers();
+    draftStatus('');
   }
 
   function message(text, kind = 'info') {
@@ -238,6 +332,7 @@ export function mountIntake({ api, config = {}, getNodes, getGrants, onStarted =
     $('intake-org').disabled = list.length < 2;
     $('intake').hidden = false;
     $('intake-form').reset();
+    clearDraftMarkers();
     setStep('intake-step-goal');
     if (!list.length) { message('No organization you may read. Ask an administrator for organization.read.', 'error'); return; }
     renderNodes();
@@ -248,6 +343,53 @@ export function mountIntake({ api, config = {}, getNodes, getGrants, onStarted =
   $('intake-close').addEventListener('click', () => { $('intake').hidden = true; });
   $('intake-org').addEventListener('change', () => { renderNodes(); void load(); });
   $('intake-goal').addEventListener('input', renderChoices);
+  for (const [field, id] of [['prompt', 'intake-prompt'], ['repository', 'intake-repository'], ['title', 'intake-title-input'], ['nodeId', 'intake-node']]) {
+    $(id)?.addEventListener('input', () => {
+      if (draftedFields.delete(field)) updateDraftMarkers();
+    });
+    $(id)?.addEventListener('change', () => {
+      if (draftedFields.delete(field)) updateDraftMarkers();
+    });
+  }
+  $('intake-draft')?.addEventListener('click', async () => {
+    const goal = $('intake-goal').value.trim();
+    if (!goal) {
+      draftStatus('Describe what you want done before asking an agent to draft.');
+      return;
+    }
+    const button = $('intake-draft');
+    button.disabled = true;
+    draftStatus('Asking a designated node to draft…');
+    try {
+      const result = await api.draftIntake(org(), goal);
+      const applied = applyDraft(result, definition);
+      if (!applied.applied) {
+        draftStatus(applied.notice);
+        return;
+      }
+      renderChoices();
+      const radio = [...document.querySelectorAll('input[name="missionId"]')].find((el) => el.value === applied.missionId);
+      if (radio) radio.checked = true;
+      if (applied.prompt) $('intake-prompt').value = applied.prompt;
+      if (applied.repository) $('intake-repository').value = applied.repository;
+      if (applied.title) $('intake-title-input').value = applied.title;
+      if (applied.nodeIdSuggestion) {
+        const option = [...$('intake-node').options].find((o) => o.value === applied.nodeIdSuggestion);
+        if (option) $('intake-node').value = applied.nodeIdSuggestion;
+      }
+      draftedBy = applied.nodeId || 'agent';
+      draftedFields.clear();
+      for (const f of applied.fields) draftedFields.add(f);
+      updateDraftMarkers();
+      draftStatus(applied.notice);
+      message(applied.notice, 'info');
+      setStep('intake-step-details');
+    } catch (error) {
+      draftStatus(draftError(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('intake-to-details').addEventListener('click', () => {
     if (!form().missionId) { message('Choose the mission that fits, or ask an organization editor to add one.', 'error'); return; }
     if (!$('intake-prompt').value) $('intake-prompt').value = $('intake-goal').value;

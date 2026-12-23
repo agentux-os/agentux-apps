@@ -44,6 +44,8 @@ export function createCommandApi({ fetchImpl = fetch } = {}) {
     definition: (org, version) => request(`/v1/organizations/${encodeURIComponent(org)}/definitions/${encodeURIComponent(version)}`),
     /** Starts a mission run: `{ missionId, repository, prompt, title?, nodeId? }`. */
     startRun: (org, input) => post(`/v1/organizations/${encodeURIComponent(org)}/runs`, input),
+    /** Asks a designated node's agent to draft a mission intake proposal. */
+    draftIntake: (org, goal) => post(`/v1/organizations/${encodeURIComponent(org)}/intake/draft`, { goal }),
     rollbackCatalog: (org, definitionVersion) => post(`/v1/organizations/${encodeURIComponent(org)}/catalog/rollback`, { definitionVersion }),
     revokeNode: (nodeId) => post(`/v1/nodes/${encodeURIComponent(nodeId)}/revoke`),
     /** Reads the Sonar security & PQC report for a run; returns `{ status, report }` for 200, 402, and 404. */
@@ -179,6 +181,30 @@ export function createFixtureApi() {
       const run = { runId: `run-demo-${sent.length + 1}`, organizationId: org, missionId: input.missionId, status: 'running', input };
       sent.push({ method: 'runs.start', params: input });
       return run;
+    },
+    async draftIntake(_org, goal) {
+      const text = String(goal || '').trim();
+      const lower = text.toLowerCase();
+      const matched = FIXTURE_DEFINITION.missions.find((m) =>
+        FIXTURE_DEFINITION.workflows.some((w) => w.mission_id === m.id) &&
+        (m.name.toLowerCase().split(/\s+/).some((w) => w.length >= 4 && lower.includes(w)) ||
+          m.id.toLowerCase().split('-').some((w) => w.length >= 3 && lower.includes(w)))
+      );
+      if (!matched) {
+        return { nodeId: 'node-build-01', status: 'no_mission_fits', harness: 'codex', reason: 'No defined mission matches this goal.' };
+      }
+      return {
+        nodeId: 'node-build-01',
+        status: 'drafted',
+        harness: 'codex',
+        draft: {
+          missionId: matched.id,
+          prompt: text,
+          repository: 'https://git.example.org/acme/app.git',
+          title: text.slice(0, 60),
+          nodeId: 'node-build-01'
+        }
+      };
     },
     async rollbackCatalog(org, definitionVersion) {
       if (definitionVersion === catalog.current.catalogVersion) throw new Error('that catalog is already in force');
