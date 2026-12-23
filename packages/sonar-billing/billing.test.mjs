@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { derivePublicKeyBase64Url, signUnlockToken, verifyUnlockToken } from './tokens.mjs';
 import { extractUnlockIntent, verifyStripeSignature } from './stripe.mjs';
 import { createBillingHandler } from './server.mjs';
@@ -409,3 +412,155 @@ test('Billing HTTP handler supports recurring Stripe subscriptions and /v1/subsc
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+const HOOK_SECRET = 'whsec_state_test';
+const DIGEST = 'f'.repeat(64);
+
+/** A billing server with its state in `dir`; `stop` and call again to restart it. */
+async function startWithState(dir, config = {}) {
+  const server = http.createServer(createBillingHandler({
+    stripeWebhookSecret: HOOK_SECRET,
+    signingKeyPem: PRIVATE_PEM,
+    subscriptionApiToken: 'sub_api_secret',
+    subscriptionStoreFile: join(dir, 'subscriptions.json'),
+    tokenStoreFile: join(dir, 'tokens.json'),
+    ...config
+  }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  return {
+    baseUrl,
+    stop: () => new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections();
+    }),
+    async hook(event) {
+      const raw = JSON.stringify(event);
+      const res = await fetch(`${baseUrl}/v1/webhooks/stripe`, {
+        method: 'POST',
+        headers: { 'Stripe-Signature': signStripeHeader(raw, HOOK_SECRET) },
+        body: raw
+      });
+      return res.status;
+    },
+    async unlock(org) {
+      const res = await fetch(`${baseUrl}/v1/subscriptions/unlock`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer sub_api_secret' },
+        body: JSON.stringify({ org, run: 'r-1', digest: DIGEST })
+      });
+      return { status: res.status, ref: (await res.json()).ref };
+    }
+  };
+}
+
+function subscriptionEvent(type, id, org, status, created) {
+  return { type: `customer.subscription.${type}`, created, data: { object: { id, status, metadata: { org } } } };
+}
+
+async function withDir(run) {
+  const dir = await mkdtemp(join(tmpdir(), 'sonar-billing-'));
+  try {
+    await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('Subscriptions and unclaimed unlock tokens survive a restart', () => withDir(async (dir) => {
+  let billing = await startWithState(dir);
+  assert.equal(await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 100)), 200);
+  assert.equal(await billing.hook({
+    type: 'checkout.session.completed',
+    data: { object: { id: 'cs_1', payment_status: 'paid', payment_intent: 'pi_1', metadata: { org: 'acme', run: 'r-1', digest: DIGEST } } }
+  }), 200);
+  await billing.stop();
+
+  billing = await startWithState(dir);
+  try {
+    assert.deepEqual(await billing.unlock('acme'), { status: 200, ref: 'sub:sub_A' });
+    assert.equal((await billing.unlock('other')).status, 402);
+    assert.equal((await fetch(`${billing.baseUrl}/v1/unlock-tokens/cs_1`)).status, 200);
+  } finally {
+    await billing.stop();
+  }
+
+  // A claimed token stays claimed.
+  billing = await startWithState(dir);
+  try {
+    assert.equal((await fetch(`${billing.baseUrl}/v1/unlock-tokens/cs_1`)).status, 404);
+  } finally {
+    await billing.stop();
+  }
+  assert.equal((await stat(join(dir, 'tokens.json'))).mode & 0o777, 0o600);
+  assert.deepEqual((await readdir(dir)).sort(), ['subscriptions.json', 'tokens.json']);
+}));
+
+test('An organization keeps access while any of its subscriptions is active', () => withDir(async (dir) => {
+  const billing = await startWithState(dir);
+  try {
+    await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 100));
+    await billing.hook(subscriptionEvent('updated', 'sub_B', 'acme', 'active', 110));
+    await billing.hook(subscriptionEvent('deleted', 'sub_B', 'acme', 'canceled', 120));
+    assert.deepEqual(await billing.unlock('acme'), { status: 200, ref: 'sub:sub_A' });
+    await billing.hook(subscriptionEvent('deleted', 'sub_A', 'acme', 'canceled', 130));
+    assert.equal((await billing.unlock('acme')).status, 402);
+  } finally {
+    await billing.stop();
+  }
+}));
+
+test('Late and repeated Stripe events do not undo newer ones', () => withDir(async (dir) => {
+  const billing = await startWithState(dir);
+  try {
+    await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 100));
+    await billing.hook(subscriptionEvent('created', 'sub_A', 'acme', 'incomplete', 100));
+    assert.equal((await billing.unlock('acme')).status, 200);
+    await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'past_due', 200));
+    await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 150));
+    assert.equal((await billing.unlock('acme')).status, 402);
+    await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 300));
+    assert.equal((await billing.unlock('acme')).status, 200);
+    await billing.hook(subscriptionEvent('deleted', 'sub_A', 'acme', 'canceled', 400));
+    await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 500));
+    assert.equal((await billing.unlock('acme')).status, 402);
+  } finally {
+    await billing.stop();
+  }
+}));
+
+test('A file from an earlier version is read, and concurrent events are all kept', () => withDir(async (dir) => {
+  const file = join(dir, 'subscriptions.json');
+  await writeFile(file, JSON.stringify({
+    acme: { org: 'acme', subscriptionId: 'sub_old', customerId: 'cus_1', status: 'active', active: true }
+  }));
+  const billing = await startWithState(dir);
+  try {
+    assert.deepEqual(await billing.unlock('acme'), { status: 200, ref: 'sub:sub_old' });
+    const ids = Array.from({ length: 20 }, (_, i) => `sub_${i}`);
+    const statuses = await Promise.all(ids.map((id) => billing.hook(subscriptionEvent('updated', id, `org-${id}`, 'active', 100))));
+    assert.ok(statuses.every((status) => status === 200));
+    assert.deepEqual(Object.keys(JSON.parse(await readFile(file, 'utf8'))).sort(), ['sub_old', ...ids].sort());
+  } finally {
+    await billing.stop();
+  }
+}));
+
+test('A damaged state file stops the service and is left as it is', () => withDir(async (dir) => {
+  const file = join(dir, 'subscriptions.json');
+  for (const damaged of ['{"acme": {"org"', '', '[]', '{"acme": {"active": true}}']) {
+    await writeFile(file, damaged);
+    await assert.rejects(startWithState(dir), /subscriptions\.json/);
+    assert.equal(await readFile(file, 'utf8'), damaged);
+  }
+}));
+
+test('A webhook whose state cannot be written is refused, so Stripe sends it again', () => withDir(async (dir) => {
+  const missing = join(dir, 'missing');
+  const billing = await startWithState(missing, { tokenStoreFile: '' });
+  try {
+    assert.equal(await billing.hook(subscriptionEvent('updated', 'sub_A', 'acme', 'active', 100)), 500);
+  } finally {
+    await billing.stop();
+  }
+}));
