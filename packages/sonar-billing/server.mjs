@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import {
   createCheckoutSession,
@@ -11,6 +11,7 @@ import {
 } from './stripe.mjs';
 import { derivePublicKeyBase64Url, signUnlockToken } from './tokens.mjs';
 import { sendUnlockEmail } from './email.mjs';
+import { openStore } from './store.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
@@ -87,10 +88,30 @@ function pruneExpired(tokensMap, nowMs = Date.now()) {
   }
 }
 
-async function persistTokens(filePath, tokensMap) {
-  if (!filePath) return;
-  const data = Object.fromEntries(tokensMap.entries());
-  await writeFile(filePath, JSON.stringify(data, null, 2));
+/**
+ * Records a subscription's new state, unless what is known is newer: Stripe
+ * retries events and doesn't deliver them in order. Returns whether it did.
+ */
+function applySubscriptionUpdate(subscriptions, update, eventSeconds) {
+  const known = subscriptions.get(update.subscriptionId);
+  const at = Number.isFinite(eventSeconds) ? eventSeconds : Math.floor(Date.now() / 1000);
+  if (known) {
+    // A canceled subscription never comes back; Stripe makes a new one.
+    if (known.status === 'canceled') return false;
+    const knownAt = known.updatedAt ?? 0;
+    if (at < knownAt && update.status !== 'canceled') return false;
+    // `created` (incomplete) and `updated` (active) often share a second.
+    if (at === knownAt && update.status === 'incomplete') return false;
+  }
+  subscriptions.set(update.subscriptionId, { ...update, updatedAt: at });
+  return true;
+}
+
+function activeSubscription(subscriptions, org) {
+  for (const sub of subscriptions.values()) {
+    if (sub.org === org && sub.active) return sub;
+  }
+  return null;
 }
 
 /**
@@ -130,8 +151,17 @@ export function createBillingHandler(config = {}) {
     throw new Error('SONAR_UNLOCK_SIGNING_KEY is required');
   }
   const publicKey = derivePublicKeyBase64Url(signingKeyPem);
-  const tokens = new Map();
-  const subscriptions = new Map();
+  const tokenStore = openStore(tokenStoreFile, {
+    key: (record) => record.sessionId,
+    valid: (record) => Boolean(record.sessionId && record.unlockToken) && Number.isFinite(record.expiresAt)
+  });
+  const tokens = tokenStore.entries;
+  pruneExpired(tokens);
+  const subscriptionStore = openStore(subscriptionStoreFile, {
+    key: (sub) => sub.subscriptionId,
+    valid: (sub) => Boolean(sub.org && sub.subscriptionId) && typeof sub.active === 'boolean'
+  });
+  const subscriptions = subscriptionStore.entries;
   const allowedOrigins = parseAllowedOrigins(allowedRedirectConfig, [defaultSuccessUrl, defaultCancelUrl]);
   const baseHeaders = {
     'X-Content-Type-Options': 'nosniff',
@@ -292,8 +322,8 @@ export function createBillingHandler(config = {}) {
         if (!SHA256_PATTERN.test(String(digest ?? ''))) {
           return reply(res, 400, { error: 'digest must be a 64-character SHA-256 hex string' });
         }
-        const sub = subscriptions.get(org);
-        if (!sub || !sub.active) {
+        const sub = activeSubscription(subscriptions, org);
+        if (!sub) {
           return reply(res, 402, { error: 'organization has no active Sonar subscription' });
         }
         const ref = `sub:${sub.subscriptionId}`;
@@ -319,8 +349,9 @@ export function createBillingHandler(config = {}) {
         const event = JSON.parse(raw);
         const subUpdate = extractSubscriptionUpdate(event);
         if (subUpdate) {
-          subscriptions.set(subUpdate.org, subUpdate);
-          await persistTokens(subscriptionStoreFile, subscriptions);
+          applySubscriptionUpdate(subscriptions, subUpdate, event.created);
+          // Also when nothing changed: Stripe retries after a failed write.
+          await subscriptionStore.save();
           return reply(res, 200, { received: true, subscription: subUpdate });
         }
         const intent = extractUnlockIntent(event);
@@ -346,7 +377,7 @@ export function createBillingHandler(config = {}) {
           expiresAt: Date.now() + tokenTtlMs
         };
         tokens.set(intent.sessionId, record);
-        await persistTokens(tokenStoreFile, tokens);
+        await tokenStore.save();
 
         let commandUnlocked = false;
         if (commandUrl) {
@@ -406,7 +437,7 @@ export function createBillingHandler(config = {}) {
         }
         if (singleUseClaim) {
           tokens.delete(sessionId);
-          await persistTokens(tokenStoreFile, tokens);
+          await tokenStore.save();
         }
         const { expiresAt: _expiresAt, ...publicRecord } = record;
         return reply(res, 200, publicRecord);
@@ -428,6 +459,10 @@ export async function startBillingServer(config = {}) {
     signingKeyPem = await readFile(process.env.SONAR_UNLOCK_SIGNING_KEY_FILE, 'utf8');
   }
   const handler = createBillingHandler({ ...config, signingKeyPem });
+  const subscriptionPrice = config.stripeSubscriptionPriceId ?? process.env.STRIPE_SUBSCRIPTION_PRICE_ID;
+  if (subscriptionPrice && !(config.subscriptionStoreFile ?? process.env.SUBSCRIPTION_STORE_FILE)) {
+    console.warn('SUBSCRIPTION_STORE_FILE is not set: subscriptions are forgotten when this service stops');
+  }
   const port = Number(config.port ?? process.env.PORT ?? 8787);
   const host = config.host ?? process.env.HOST ?? '127.0.0.1';
   const server = http.createServer(handler);
